@@ -38,13 +38,13 @@
 
 ### 3. Educational & Productivity Tools
 
-* **Automatic Truth Table Generator:** Evaluates all $2^n$ input combinations (up to 6 inputs) in real time and displays a formatted truth table without disrupting your current switch states.
+* **Automatic Truth Table Generator:** Evaluates all $2^n$ input combinations (up to 11 inputs) in real time and displays a formatted truth table without disrupting your current switch states.
 
 * **Interactive Lessons & Templates:** Built-in step-by-step lessons and ready-to-run templates (*Half Adder*, *Full Adder*, *SR Latch*, *LED + Resistor*, *Transistor Switch*, and *Powered AND IC*).
 
 * **Undo / Redo History:** 60-step state snapshot history (`History`) for fearless experimentation.
 
-* **Offline Local Persistence:** Saves and loads projects locally via `SharedPreferences` using a lightweight custom serialization format.
+* **Offline Local Persistence:** Saves and loads projects locally in application via `SharedPreferences` using a lightweight custom serialization format.
 
 * **Adaptive Light & Dark Themes:** Automatically syncs with the Android system theme while also providing an instant in-app Light/Dark mode toggle without losing editor state.
 
