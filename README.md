@@ -53,7 +53,7 @@
 ## 🏗️ Project Architecture
 
 ```
-com.legendAhmed.logiclab
+app/logiclab
 ├── MainActivity.kt          # App entry point, Navigation, HomeScreen, EditorScreen, Canvas rendering & gestures
 ├── Model.kt                 # Data models (Node, Wire, Kind), Geometry (Dim), Digital & Nodal Solvers, Store & History
 └── ui.theme/
