@@ -107,8 +107,6 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
     val full = c.mode1 == Mode.FULL
 
     withTransform({ rotate(n.rot * 90f, pivot = center) }) {
-        // Place your existing `when { ... }` body drawing block here,
-        // replacing `n.x` with `ox` and `n.y` with `oy` inside the `when` block!
         when {
             k.isIC -> {
                 drawRoundRect(pal.card, tl, Size(w, h), CornerRadius(8f))
