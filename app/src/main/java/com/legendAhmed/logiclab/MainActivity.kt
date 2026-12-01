@@ -1,11 +1,12 @@
 package com.legendAhmed.logiclab
-
+// System Imports
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+// Design Imports
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -41,9 +42,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+// RunTime & UI Imports
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,25 +55,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -81,16 +71,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.legendAhmed.logiclab.ui.theme.Blue
+// Project Imports
 import com.legendAhmed.logiclab.ui.theme.Brand
-import com.legendAhmed.logiclab.ui.theme.Danger
-import com.legendAhmed.logiclab.ui.theme.LampOn
 import com.legendAhmed.logiclab.ui.theme.LogicLabTheme
 import com.legendAhmed.logiclab.ui.theme.Pal
-import com.legendAhmed.logiclab.ui.theme.SegOn
 import com.legendAhmed.logiclab.ui.theme.Violet
+// Kotline Imports
 import kotlinx.coroutines.delay
-import kotlin.math.abs
 import kotlin.math.max
 
 /* ============================ Activity ============================ */
@@ -102,7 +89,9 @@ class MainActivity : ComponentActivity() {
         setContent { App(store) }
     }
 }
-
+/**
+ * This Tha Main Function That Make Program Work
+ **/
 @Composable
 fun App(store: Store) {
     val sysDark = isSystemInDarkTheme()
@@ -147,225 +136,6 @@ fun App(store: Store) {
         Box(Modifier.fillMaxSize().background(pal.bg)) {
             if (app.screen == "home") HomeScreen(app, circuit, history, store, pal, toggleTheme)
             else EditorScreen(app, circuit, history, store, pal, toggleTheme)
-        }
-    }
-}
-
-/* ============================ Small widgets ============================ */
-@Composable
-fun Pill(text: String, selected: Boolean, pal: Pal, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
-    Text(
-        text, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-        color = if (selected) Color.White else pal.ink,
-        modifier = Modifier.clip(shape)
-            .background(if (selected) Brand else Brush.linearGradient(listOf(pal.card, pal.card)))
-            .border(1.dp, if (selected) Color.Transparent else pal.low, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
-    )
-}
-
-@Composable
-fun RoundGlyph(glyph: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(
-        Modifier.size(40.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(glyph, color = Color.White.copy(alpha = if (enabled) 1f else 0.4f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-    }
-}
-
-@Composable
-fun NameDialog(title: String, initial: String, pal: Pal, onDismiss: () -> Unit, onOk: (String) -> Unit) {
-    var text by remember { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = pal.card,
-        title = { Text(title, color = pal.ink) },
-        text = { OutlinedTextField(value = text, onValueChange = { text = it.take(32) }, singleLine = true) },
-        confirmButton = { TextButton(onClick = { onOk(text.trim()) }) { Text("OK", color = Violet) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = pal.sub) } }
-    )
-}
-
-/** Label for every element, plus a value for resistors (ohms) and batteries (volts). */
-@Composable
-fun NodeDialog(n: Node, pal: Pal, onDismiss: () -> Unit, onOk: (String, Float?) -> Unit) {
-    var label by remember { mutableStateOf(n.label) }
-    var value by remember { mutableStateOf(formatValue(n.value)) }
-    val hasValue = n.kind == Kind.RESISTOR || n.kind == Kind.BATTERY
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = pal.card,
-        title = { Text(if (hasValue) "Label and value" else "Label", color = pal.ink) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = label, onValueChange = { label = it.take(16) }, singleLine = true,
-                    label = { Text("Label") }
-                )
-                if (hasValue) {
-                    OutlinedTextField(
-                        value = value, onValueChange = { value = it.take(10) }, singleLine = true,
-                        label = { Text(if (n.kind == Kind.BATTERY) "Volts (for example 5)" else "Ohms (for example 330 or 4.7k)") }
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = { onOk(label.trim(), if (hasValue) parseValue(value) else null) }) { Text("OK", color = Violet) }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = pal.sub) } }
-    )
-}
-
-/* ============================ Home ============================ */
-@Composable
-fun HomeScreen(app: AppState, circuit: Circuit, history: History, store: Store, pal: Pal, onTheme: () -> Unit) {
-    var version by remember { mutableStateOf(0) }
-    val names = remember(version) { store.names() }
-    var chooser by remember { mutableStateOf(false) }
-    var nameStep by remember { mutableStateOf(false) }
-    var templateKey by remember { mutableStateOf<String?>(null) }
-    var pickedMode by remember { mutableStateOf(Mode.NORMAL) }
-
-    fun open(name: String, data: String) {
-        circuit.load(data)
-        history.clear()
-        app.name = name
-        app.screen = "editor"
-    }
-
-    Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            Column(
-                Modifier.fillMaxWidth()
-                    .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
-                    .background(Brand).statusBarsPadding().padding(20.dp, 12.dp, 20.dp, 18.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Logic Lab", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                        Text("Build and test digital circuits", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp)
-                    }
-                    Box(
-                        Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)).clickable(onClick = onTheme),
-                        contentAlignment = Alignment.Center
-                    ) { Text(if (pal.dark) "☀" else "☾", color = Color.White, fontSize = 18.sp) }
-                }
-                Spacer(Modifier.height(16.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Projects", "Learn").forEachIndexed { i, t ->
-                        Text(
-                            t, fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                            color = if (app.tab == i) Violet else Color.White,
-                            modifier = Modifier.clip(RoundedCornerShape(50))
-                                .background(if (app.tab == i) Color.White else Color.White.copy(alpha = 0.2f))
-                                .clickable { app.tab = i }
-                                .padding(horizontal = 20.dp, vertical = 8.dp)
-                        )
-                    }
-                }
-            }
-
-            if (app.tab == 0) {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 110.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(names) { n ->
-                        val data = remember(n, version) { store.read(n) }
-                        val lines = data.lines()
-                        val nodeCount = lines.count { it.startsWith("N|") }
-                        val wireCount = lines.count { it.startsWith("W|") }
-                        val modeName = if (lines.any { it == "M|FULL" }) "Full" else "Normal"
-                        val shape = RoundedCornerShape(20.dp)
-                        Row(
-                            Modifier.fillMaxWidth().clip(shape).background(pal.card).border(1.dp, pal.grid, shape)
-                                .clickable { open(n, data) }.padding(16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(Brand), contentAlignment = Alignment.Center) {
-                                Text(n.first().uppercase(), color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(n, color = pal.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                                Text("$nodeCount elements, $wireCount wires, $modeName", color = pal.sub, fontSize = 12.sp)
-                            }
-                            Text(
-                                "Delete", color = pal.sub, fontSize = 12.sp,
-                                modifier = Modifier.clickable { store.delete(n); version++ }.padding(8.dp)
-                            )
-                        }
-                    }
-                }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    items(lessons) { l ->
-                        val shape = RoundedCornerShape(20.dp)
-                        Column(Modifier.fillMaxWidth().clip(shape).background(pal.card).border(1.dp, pal.grid, shape).padding(16.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(l.name, color = pal.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                                Text(
-                                    if (l.mode == Mode.FULL) "FULL" else "NORMAL", color = Violet, fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Text(l.idea, color = pal.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-                            Text(
-                                l.table, color = pal.ink, fontSize = 12.sp, fontFamily = FontFamily.Monospace,
-                                modifier = Modifier.padding(top = 10.dp).clip(RoundedCornerShape(12.dp))
-                                    .background(pal.bg).padding(10.dp)
-                            )
-                            Spacer(Modifier.height(10.dp))
-                            Pill("Try it", true, pal) {
-                                val c = Circuit()
-                                buildDemo(c, l.key)
-                                open("", c.serialize())
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (app.tab == 0) {
-            Text(
-                "+ New project", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(20.dp)
-                    .clip(RoundedCornerShape(50)).background(Brand).clickable { chooser = true }
-                    .padding(horizontal = 22.dp, vertical = 14.dp)
-            )
-        }
-    }
-
-    BackHandler(enabled = chooser) { chooser = false }
-    if (chooser) {
-        NewProjectScreen(pal, onBack = { chooser = false }) { key, mode ->
-            templateKey = key
-            pickedMode = mode
-            nameStep = true
-        }
-    }
-    if (nameStep) {
-        val tpl = lessons.firstOrNull { it.key == templateKey }
-        NameDialog("Project name", tpl?.name ?: "", pal, { nameStep = false }) { n ->
-            nameStep = false
-            chooser = false
-            val name = n.ifBlank { "Untitled ${names.size + 1}" }
-            circuit.clearAll()
-            circuit.mode1 = pickedMode
-            templateKey?.let { buildDemo(circuit, it) }
-            history.clear()
-            app.name = name
-            app.screen = "editor"
-            store.save(name, circuit.serialize())
-            version++
         }
     }
 }
@@ -444,6 +214,9 @@ fun NewProjectScreen(pal: Pal, onBack: () -> Unit, onPick: (String?, Mode) -> Un
 }
 
 /* ============================ Editor ============================ */
+/**
+ * Editor-screen That Allow to Build Your Ideas
+ **/
 @Composable
 fun EditorScreen(app: AppState, circuit: Circuit, history: History, store: Store, pal: Pal, onTheme: () -> Unit) {
     val ctx = LocalContext.current
@@ -845,6 +618,9 @@ fun EditorScreen(app: AppState, circuit: Circuit, history: History, store: Store
         )
     }
 }
+/**
+ * Generate Truth Table For Gates
+ **/
 
 @Composable
 fun TruthTableDialog(t: TTResult, page: Int, pal: Pal, onPageChange: (Int) -> Unit, onClose: () -> Unit) {
@@ -929,236 +705,4 @@ fun TruthTableDialog(t: TTResult, page: Int, pal: Pal, onPageChange: (Int) -> Un
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Close", color = Violet) } }
     )
-}
-
-/* ============================ Drawing ============================ */
-private fun bez(a: Offset, da: Pair<Int, Int>, b: Offset, db: Pair<Int, Int>): List<Offset> {
-    val dist = max(40f, max(abs(b.x - a.x), abs(b.y - a.y)) / 2f)
-    return listOf(
-        a,
-        Offset(a.x + da.first * dist, a.y + da.second * dist),
-        Offset(b.x + db.first * dist, b.y + db.second * dist),
-        b
-    )
-}
-
-private fun bezAt(c: List<Offset>, t: Float): Offset {
-    val u = 1f - t
-    return c[0] * (u * u * u) + c[1] * (3f * u * u * t) + c[2] * (3f * u * t * t) + c[3] * (t * t * t)
-}
-
-private fun DrawScope.drawWire(
-    a: Offset, da: Pair<Int, Int>, b: Offset, db: Pair<Int, Int>,
-    on: Boolean, pal: Pal, dashed: Boolean = false
-) {
-    val c = bez(a, da, b, db)
-    val path = Path().apply {
-        moveTo(c[0].x, c[0].y)
-        cubicTo(c[1].x, c[1].y, c[2].x, c[2].y, c[3].x, c[3].y)
-    }
-    val style = Stroke(
-        width = 3.2f, cap = StrokeCap.Round,
-        pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) else null
-    )
-    if (on) drawPath(path, Brush.linearGradient(listOf(Violet, Blue), start = a, end = b + Offset(0.5f, 0f)), style = style)
-    else drawPath(path, if (dashed) Violet else pal.low, style = style)
-}
-
-/** Text is drawn inside the zoom transform, so its size is given in world dp. align: -1 left, 0 center, 1 right. */
-private fun DrawScope.drawLabel(
-    tm: TextMeasurer, text: String, anchor: Offset, size: Float, color: Color,
-    align: Int = 0, bold: Boolean = true
-) {
-    val style = TextStyle(
-        color = color, fontSize = (size / (density * fontScale)).sp,
-        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal
-    )
-    val r = tm.measure(text, style)
-    val x = when (align) {
-        -1 -> anchor.x
-        1 -> anchor.x - r.size.width
-        else -> anchor.x - r.size.width / 2f
-    }
-    drawText(r, topLeft = Offset(x, anchor.y - r.size.height / 2f))
-}
-
-private val SEGMENTS = intArrayOf(63, 6, 91, 79, 102, 109, 125, 7, 127, 111, 119, 124, 57, 94, 121, 113)
-
-private fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal, selected: Boolean) {
-    val k = n.kind
-    val w = Dim.w(k)
-    val h = Dim.h(k)
-    val rw = Dim.rw(n)
-    val rh = Dim.rh(n)
-    // Shift local drawing origin so rotating around the center aligns with (n.x, n.y, rw, rh)
-    val ox = n.x + (rw - w) / 2f
-    val oy = n.y + (rh - h) / 2f
-    val tl = Offset(ox, oy)
-    val center = Offset(ox + w / 2f, oy + h / 2f)
-    val border = if (selected) Violet else pal.ink.copy(alpha = 0.7f)
-    val bw = if (selected) 3f else 1.6f
-    val corner = CornerRadius(12f)
-    val full = c.mode1 == Mode.FULL
-
-    withTransform({ rotate(n.rot * 90f, pivot = center) }) {
-        // Place your existing `when { ... }` body drawing block here,
-        // replacing `n.x` with `ox` and `n.y` with `oy` inside the `when` block!
-        when {
-            k.isIC -> {
-                drawRoundRect(pal.card, tl, Size(w, h), CornerRadius(8f))
-                drawRoundRect(border, tl, Size(w, h), CornerRadius(8f), style = Stroke(bw))
-                drawArc(pal.bg, 0f, 180f, true, Offset(ox + w / 2f - 6f, oy - 6f), Size(12f, 12f))
-                drawArc(border, 0f, 180f, false, Offset(ox + w / 2f - 6f, oy - 6f), Size(12f, 12f), style = Stroke(1.4f))
-                drawLabel(tm, k.label, Offset(center.x, center.y - 8f), 14f, pal.ink)
-                drawLabel(tm, k.chip, Offset(center.x, center.y + 8f), 9f, pal.sub, bold = false)
-                for (i in 0 until 14) {
-                    val p = Dim.local(k, i)
-                    val power = i == 6 || i == 13
-                    val text = when {
-                        i == 6 -> "GND"
-                        i == 13 -> "VCC"
-                        else -> when (n.roles[i]) {
-                            Role.IN -> "In"
-                            Role.OUT -> "Out"
-                            Role.NC -> "-"
-                        }
-                    }
-                    val col = when {
-                        power && !full -> pal.low.copy(alpha = 0.5f)
-                        !power && n.roles[i] == Role.OUT -> Violet
-                        else -> pal.sub
-                    }
-                    if (i < 7) drawLabel(tm, "${i + 1} $text", Offset(n.x + 6f, n.y + p.y), 8f, col, -1)
-                    else drawLabel(tm, "$text ${i + 1}", Offset(n.x + w - 6f, n.y + p.y), 8f, col, 1)
-                }
-            }
-            k == Kind.LAMP -> {
-                if (n.lit) drawCircle(LampOn.copy(alpha = 0.3f), w * 0.75f, center)
-                drawCircle(if (n.lit) LampOn else pal.card, w / 2f, center)
-                drawCircle(if (n.burnt) Danger else border, w / 2f, center, style = Stroke(if (n.burnt) 2.6f else bw))
-
-                // Always show "1" when lit (even when over-volted)
-                drawLabel(tm, if (n.lit) "1" else "0", center, 20f, if (n.lit) Color(0xFF1B1C3A) else pal.ink)
-
-                // Draw warning badge on top-right if voltage/current exceeds standard lamp rating
-                if (n.burnt) {
-                    val wx = n.x + w - 4f
-                    val wy = n.y + 4f
-                    val tri = Path().apply {
-                        moveTo(wx, wy - 9f)
-                        lineTo(wx - 8f, wy + 6f)
-                        lineTo(wx + 8f, wy + 6f)
-                        close()
-                    }
-                    drawPath(tri, Danger)
-                    drawPath(tri, Color.White, style = Stroke(1.2f))
-                    drawLabel(tm, "!", Offset(wx, wy + 0.5f), 9f, Color.White)
-                }
-
-                if (full) {
-                    drawLabel(tm, "+", Offset(n.x + 7f, center.y), 9f, pal.sub, -1)
-                    drawLabel(tm, "-", Offset(n.x + w - 7f, center.y), 9f, pal.sub, 1)
-                }
-            }
-            k == Kind.HEX -> {
-                drawRoundRect(pal.card, tl, Size(w, h), corner)
-                drawRoundRect(border, tl, Size(w, h), corner, style = Stroke(bw))
-                val mask = SEGMENTS[n.hexVal and 15]
-                val l = n.x + 16f
-                val t = n.y + 10f
-                val sw = 36f
-                val sh = 64f
-                val th = 6f
-                fun seg(bit: Int, x: Float, y: Float, ww: Float, hh: Float) =
-                    drawRoundRect(if (mask and bit != 0) SegOn else pal.grid, Offset(x, y), Size(ww, hh), CornerRadius(3f))
-                seg(1, l + 4f, t, sw - 8f, th)
-                seg(2, l + sw - th, t + 4f, th, sh / 2f - 6f)
-                seg(4, l + sw - th, t + sh / 2f + 2f, th, sh / 2f - 6f)
-                seg(8, l + 4f, t + sh - th, sw - 8f, th)
-                seg(16, l, t + sh / 2f + 2f, th, sh / 2f - 6f)
-                seg(32, l, t + 4f, th, sh / 2f - 6f)
-                seg(64, l + 4f, t + sh / 2f - th / 2f, sw - 8f, th)
-            }
-            k.isSource -> {
-                if (n.on) drawRoundRect(Brand, tl, Size(w, h), corner) else drawRoundRect(pal.card, tl, Size(w, h), corner)
-                drawRoundRect(border, tl, Size(w, h), corner, style = Stroke(bw))
-                val fg = if (n.on) Color.White else pal.ink
-                drawLabel(tm, if (n.on) "1" else "0", Offset(center.x, center.y - 5f), 22f, fg)
-                val tag = when (k) {
-                    Kind.SWITCH -> "SW"
-                    Kind.BUTTON -> "BTN"
-                    else -> "CLK"
-                }
-                drawLabel(tm, tag, Offset(center.x, n.y + h - 9f), 9f, fg.copy(alpha = 0.75f))
-            }
-            k == Kind.BATTERY -> {
-                drawRoundRect(pal.card, tl, Size(w, h), corner)
-                drawRoundRect(border, tl, Size(w, h), corner, style = Stroke(bw))
-                drawLabel(tm, formatValue(n.value) + "V", center, 14f, pal.ink)
-                drawLabel(tm, "+", Offset(n.x + w - 7f, n.y + 10f), 10f, pal.sub, 1)
-                drawLabel(tm, "-", Offset(n.x + 7f, n.y + 10f), 10f, pal.sub, -1)
-            }
-            k == Kind.GND -> {
-                val cx = n.x + w / 2f
-                val ink = pal.ink
-                drawLine(ink, Offset(cx, n.y), Offset(cx, n.y + 14f), 2.4f)
-                drawLine(ink, Offset(cx - 14f, n.y + 14f), Offset(cx + 14f, n.y + 14f), 2.4f)
-                drawLine(ink, Offset(cx - 9f, n.y + 22f), Offset(cx + 9f, n.y + 22f), 2.4f)
-                drawLine(ink, Offset(cx - 4f, n.y + 30f), Offset(cx + 4f, n.y + 30f), 2.4f)
-            }
-            k == Kind.RESISTOR -> {
-                drawRoundRect(pal.card, tl, Size(w, h), CornerRadius(6f))
-                drawRoundRect(border, tl, Size(w, h), CornerRadius(6f), style = Stroke(bw))
-                drawLabel(tm, formatValue(n.value) + "Ω", center, 12f, pal.ink)
-            }
-            k == Kind.DIODE -> {
-                val cy = center.y
-                val ink = pal.ink
-                drawLine(ink, Offset(n.x, cy), Offset(n.x + 22f, cy), 2.4f)
-                val tri = Path().apply {
-                    moveTo(n.x + 22f, cy - 11f); lineTo(n.x + 22f, cy + 11f); lineTo(n.x + 48f, cy); close()
-                }
-                drawPath(tri, if (n.j1) Violet else pal.card)
-                drawPath(tri, border, style = Stroke(bw))
-                drawLine(ink, Offset(n.x + 48f, cy - 11f), Offset(n.x + 48f, cy + 11f), 2.4f)
-                drawLine(ink, Offset(n.x + 48f, cy), Offset(n.x + w, cy), 2.4f)
-            }
-            k == Kind.SPST -> {
-                if (n.on) drawRoundRect(Brand, tl, Size(w, h), CornerRadius(10f)) else drawRoundRect(pal.card, tl, Size(w, h), CornerRadius(10f))
-                drawRoundRect(border, tl, Size(w, h), CornerRadius(10f), style = Stroke(bw))
-                drawLabel(tm, if (n.on) "ON" else "OFF", center, 13f, if (n.on) Color.White else pal.ink)
-            }
-            else -> { // NPN / PNP
-                drawRoundRect(pal.card, tl, Size(w, h), corner)
-                drawRoundRect(border, tl, Size(w, h), corner, style = Stroke(bw))
-                drawLabel(tm, k.label, center, 13f, pal.ink)
-                drawLabel(tm, "B", Offset(n.x + 7f, n.y + h / 2f), 9f, pal.sub, -1)
-                drawLabel(tm, "C", Offset(n.x + w - 7f, n.y + 10f), 9f, pal.sub, 1)
-                drawLabel(tm, "E", Offset(n.x + w - 7f, n.y + h - 10f), 9f, pal.sub, 1)
-            }
-        }
-    }
-
-    // pins
-    for (i in 0 until Dim.pinCount(k)) {
-        val p = Dim.pin(n, i)
-        if (!c.pinEnabled(n, i)) {
-            drawCircle(pal.low.copy(alpha = 0.35f), 3f, p)
-            continue
-        }
-        val role = if (k.isIC) n.roles[i] else Role.IN
-        val power = k.isIC && (i == 6 || i == 13)
-        if (k.isIC && !power && role == Role.NC) {
-            drawCircle(pal.card, 5.5f, p)
-            drawCircle(pal.low, 4f, p, style = Stroke(1.4f))
-            continue
-        }
-        drawCircle(pal.card, 5.5f, p)
-        drawCircle(if (n.hi[i]) Blue else pal.low, 4f, p)
-        if (k.isIC && !power && role == Role.OUT) drawCircle(Violet, 6.8f, p, style = Stroke(1.6f))
-    }
-
-    if (n.label.isNotBlank()) {
-        drawLabel(tm, n.label, Offset(n.x + rw / 2f, n.y - 9f), 11f, pal.sub)
-    }
 }

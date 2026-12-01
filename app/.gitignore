@@ -1,1 +1,7 @@
 /build
+/debug/app-debug.apk
+/release/app-release.apk
+/debug/mapping.txt
+/release/mapping.txt
+/debug/output-metadata.json
+/release/output-metadata.json
