@@ -134,8 +134,8 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                         !power && n.roles[i] == Role.OUT -> Violet
                         else -> pal.sub
                     }
-                    if (i < 7) drawLabel(tm, "${i + 1} $text", Offset(n.x + 6f, n.y + p.y), 8f, col, -1)
-                    else drawLabel(tm, "$text ${i + 1}", Offset(n.x + w - 6f, n.y + p.y), 8f, col, 1)
+                    if (i < 7) drawLabel(tm, "${i + 1} $text", Offset(ox + 6f, oy + p.y), 8f, col, -1)
+                    else drawLabel(tm, "$text ${i + 1}", Offset(ox + w - 6f, oy + p.y), 8f, col, 1)
                 }
             }
             k == Kind.LAMP -> {
@@ -148,8 +148,8 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
 
                 // Draw warning badge on top-right if voltage/current exceeds standard lamp rating
                 if (n.burnt) {
-                    val wx = n.x + w - 4f
-                    val wy = n.y + 4f
+                    val wx = ox + w - 4f
+                    val wy = oy + 4f
                     val tri = Path().apply {
                         moveTo(wx, wy - 9f)
                         lineTo(wx - 8f, wy + 6f)
@@ -162,16 +162,16 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                 }
 
                 if (full) {
-                    drawLabel(tm, "+", Offset(n.x + 7f, center.y), 9f, pal.sub, -1)
-                    drawLabel(tm, "-", Offset(n.x + w - 7f, center.y), 9f, pal.sub, 1)
+                    drawLabel(tm, "+", Offset(ox + 7f, center.y), 9f, pal.sub, -1)
+                    drawLabel(tm, "-", Offset(ox + w - 7f, center.y), 9f, pal.sub, 1)
                 }
             }
             k == Kind.HEX -> {
                 drawRoundRect(pal.card, tl, Size(w, h), corner)
                 drawRoundRect(border, tl, Size(w, h), corner, style = Stroke(bw))
                 val mask = SEGMENTS[n.hexVal and 15]
-                val l = n.x + 16f
-                val t = n.y + 10f
+                val l = ox + 16f
+                val t = oy + 10f
                 val sw = 36f
                 val sh = 64f
                 val th = 6f
@@ -195,22 +195,22 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                     Kind.BUTTON -> "BTN"
                     else -> "CLK"
                 }
-                drawLabel(tm, tag, Offset(center.x, n.y + h - 9f), 9f, fg.copy(alpha = 0.75f))
+                drawLabel(tm, tag, Offset(center.x, oy + h - 9f), 9f, fg.copy(alpha = 0.75f))
             }
             k == Kind.BATTERY -> {
                 drawRoundRect(pal.card, tl, Size(w, h), corner)
                 drawRoundRect(border, tl, Size(w, h), corner, style = Stroke(bw))
                 drawLabel(tm, formatValue(n.value) + "V", center, 14f, pal.ink)
-                drawLabel(tm, "+", Offset(n.x + w - 7f, n.y + 10f), 10f, pal.sub, 1)
-                drawLabel(tm, "-", Offset(n.x + 7f, n.y + 10f), 10f, pal.sub, -1)
+                drawLabel(tm, "+", Offset(ox + w - 7f, oy + 10f), 10f, pal.sub, 1)
+                drawLabel(tm, "-", Offset(ox + 7f, oy+ 10f), 10f, pal.sub, -1)
             }
             k == Kind.GND -> {
-                val cx = n.x + w / 2f
+                val cx = ox + w / 2f
                 val ink = pal.ink
-                drawLine(ink, Offset(cx, n.y), Offset(cx, n.y + 14f), 2.4f)
-                drawLine(ink, Offset(cx - 14f, n.y + 14f), Offset(cx + 14f, n.y + 14f), 2.4f)
-                drawLine(ink, Offset(cx - 9f, n.y + 22f), Offset(cx + 9f, n.y + 22f), 2.4f)
-                drawLine(ink, Offset(cx - 4f, n.y + 30f), Offset(cx + 4f, n.y + 30f), 2.4f)
+                drawLine(ink, Offset(cx, oy), Offset(cx, oy + 14f), 2.4f)
+                drawLine(ink, Offset(cx - 14f, oy + 14f), Offset(cx + 14f, oy + 14f), 2.4f)
+                drawLine(ink, Offset(cx - 9f, oy + 22f), Offset(cx + 9f, oy + 22f), 2.4f)
+                drawLine(ink, Offset(cx - 4f, oy + 30f), Offset(cx + 4f, oy + 30f), 2.4f)
             }
             k == Kind.RESISTOR -> {
                 drawRoundRect(pal.card, tl, Size(w, h), CornerRadius(6f))
@@ -220,14 +220,14 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
             k == Kind.DIODE -> {
                 val cy = center.y
                 val ink = pal.ink
-                drawLine(ink, Offset(n.x, cy), Offset(n.x + 22f, cy), 2.4f)
+                drawLine(ink, Offset(ox, cy), Offset(ox + 22f, cy), 2.4f)
                 val tri = Path().apply {
-                    moveTo(n.x + 22f, cy - 11f); lineTo(n.x + 22f, cy + 11f); lineTo(n.x + 48f, cy); close()
+                    moveTo(ox + 22f, cy - 11f); lineTo(ox + 22f, cy + 11f); lineTo(ox + 48f, cy); close()
                 }
                 drawPath(tri, if (n.j1) Violet else pal.card)
                 drawPath(tri, border, style = Stroke(bw))
-                drawLine(ink, Offset(n.x + 48f, cy - 11f), Offset(n.x + 48f, cy + 11f), 2.4f)
-                drawLine(ink, Offset(n.x + 48f, cy), Offset(n.x + w, cy), 2.4f)
+                drawLine(ink, Offset(ox + 48f, cy - 11f), Offset(ox + 48f, cy + 11f), 2.4f)
+                drawLine(ink, Offset(ox + 48f, cy), Offset(ox + w, cy), 2.4f)
             }
             k == Kind.SPST -> {
                 if (n.on) drawRoundRect(Brand, tl, Size(w, h), CornerRadius(10f)) else drawRoundRect(pal.card, tl, Size(w, h), CornerRadius(10f))
@@ -238,9 +238,9 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                 drawRoundRect(pal.card, tl, Size(w, h), corner)
                 drawRoundRect(border, tl, Size(w, h), corner, style = Stroke(bw))
                 drawLabel(tm, k.label, center, 13f, pal.ink)
-                drawLabel(tm, "B", Offset(n.x + 7f, n.y + h / 2f), 9f, pal.sub, -1)
-                drawLabel(tm, "C", Offset(n.x + w - 7f, n.y + 10f), 9f, pal.sub, 1)
-                drawLabel(tm, "E", Offset(n.x + w - 7f, n.y + h - 10f), 9f, pal.sub, 1)
+                drawLabel(tm, "B", Offset(ox + 7f, oy + h / 2f), 9f, pal.sub, -1)
+                drawLabel(tm, "C", Offset(ox + w - 7f, oy + 10f), 9f, pal.sub, 1)
+                drawLabel(tm, "E", Offset(ox + w - 7f, oy + h - 10f), 9f, pal.sub, 1)
             }
         }
     }
@@ -265,6 +265,6 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
     }
 
     if (n.label.isNotBlank()) {
-        drawLabel(tm, n.label, Offset(n.x + rw / 2f, n.y - 9f), 11f, pal.sub)
+        drawLabel(tm, n.label, Offset(ox + rw / 2f, oy - 9f), 11f, pal.sub)
     }
 }
