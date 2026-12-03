@@ -714,6 +714,9 @@ val lessons = listOf(
     Lesson(
         "Powered AND IC", "In Full mode an IC needs power: Battery+ to pin 14 (VCC) and GND to pin 7.",
         "VCC (14) = Battery+\nGND (7) = GND\nA, B = pins 1, 2\nY = pin 3", "POWAND", Mode.FULL
+    ),Lesson(
+            "Powered AND IC With SWP2", "In Full-mode an IC using 2-pin switches with 330Ω pull-down resistors to GND.",
+    "5V -> SPST -> IC In\nIC In -> 330Ω -> GND\nVCC (14) = 5V, GND (7) = GND", "POWANDSWP2", Mode.FULL
     )
 )
 
@@ -803,6 +806,48 @@ fun buildDemo(c: Circuit, key: String) {
             c.wire(bat, 0, ic, 14); c.wire(ic, 7, gnd, 0); c.wire(bat, 1, gnd, 0)
             c.wire(ic, 3, rl, 0); c.wire(rl, 1, led, 0); c.wire(led, 1, gnd, 0)
         }
+        "POWAND" -> {
+            val bat = c.add(Kind.BATTERY, 10f, 190f, "5V")
+            val gnd = c.add(Kind.GND, 100f, 270f)
+            val a = c.add(Kind.SWITCH, 10f, 20f, "A")
+            val b = c.add(Kind.SWITCH, 10f, 100f, "B")
+            val ic = c.add(Kind.AND, 130f, 0f)
+            val rl = c.add(Kind.RESISTOR, 260f, 60f, "R"); rl.value = 330f
+            val led = c.add(Kind.LAMP, 350f, 48f, "Y")
+            c.wire(a, 0, ic, 1); c.wire(b, 0, ic, 2)
+            c.wire(bat, 0, ic, 14); c.wire(ic, 7, gnd, 0); c.wire(bat, 1, gnd, 0)
+            c.wire(ic, 3, rl, 0); c.wire(rl, 1, led, 0); c.wire(led, 1, gnd, 0)
+        }"POWANDSWP2" -> {
+        val bat = c.add(Kind.BATTERY, 10f, 240f, "5V")
+        val gnd = c.add(Kind.GND, 150f, 310f)
+        val a = c.add(Kind.SPST, 10f, 20f, "A")
+        val b = c.add(Kind.SPST, 10f, 110f, "B")
+        val ra = c.add(Kind.RESISTOR, 105f, 22f, "Ra"); ra.value = 330f
+        val rb = c.add(Kind.RESISTOR, 105f, 112f, "Rb"); rb.value = 330f
+        val ic = c.add(Kind.AND, 210f, 30f)
+        val rl = c.add(Kind.RESISTOR, 340f, 90f, "R"); rl.value = 330f
+        val led = c.add(Kind.LAMP, 435f, 78f, "Y")
+        c.wire(bat, 0, ic, 14)   // Battery + -> IC Pin 14 (VCC)
+        c.wire(ic, 7, gnd, 0)    // IC Pin 7 (GND) -> GND
+        c.wire(bat, 1, gnd, 0)   // Battery - -> GND
+
+        // 2. Wire Switch A: 5V -> Switch A -> IC Pin 1, plus Pull-down Ra -> GND
+        c.wire(bat, 0, a, 0)     // Battery + -> SPST A left pin
+        c.wire(a, 1, ic, 1)      // SPST A right pin -> IC Pin 1 (In)
+        c.wire(a, 1, ra, 0)      // SPST A right pin -> Pull-down Ra left
+        c.wire(ra, 1, gnd, 0)    // Pull-down Ra right -> GND
+
+        // 3. Wire Switch B: 5V -> Switch B -> IC Pin 2, plus Pull-down Rb -> GND
+        c.wire(bat, 0, b, 0)     // Battery + -> SPST B left pin
+        c.wire(b, 1, ic, 2)      // SPST B right pin -> IC Pin 2 (In)
+        c.wire(b, 1, rb, 0)      // SPST B right pin -> Pull-down Rb left
+        c.wire(rb, 1, gnd, 0)    // Pull-down Rb right -> GND
+
+        // 4. Wire Output: IC Pin 3 -> 330Ω -> LED -> GND
+        c.wire(ic, 3, rl, 0)
+        c.wire(rl, 1, led, 0)
+        c.wire(led, 1, gnd, 0)
+    }
         else -> { // AND OR NAND NOR XOR XNOR
             val k = Kind.valueOf(key)
             val a = c.add(Kind.SWITCH, 10f, 30f, "A")
@@ -820,7 +865,7 @@ fun buildDemo(c: Circuit, key: String) {
  * ============================================================ */
 class TTResult(val error: String?, val heads: List<String>, val nIn: Int, val rows: List<List<String>>, val totalRows: Int = 0)
 fun buildTruthTable(c: Circuit, page: Int = 0, pageSize: Int = 64): TTResult {
-    val ins = c.nodes.filter { it.kind.isSource }
+    val ins = c.nodes.filter { it.kind.isSource || it.kind == Kind.SPST }
     val outs = c.nodes.filter { it.kind == Kind.LAMP || it.kind == Kind.HEX }
     if (ins.isEmpty() || outs.isEmpty())
         return TTResult("Add at least one input and one output (lamp or display).", emptyList(), 0, emptyList())
