@@ -4,7 +4,7 @@
 ![Android](https://img.shields.io/badge/Platform-Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)
-![Offline First](https://img.shields.io/badge/Storage-Local%20SharedPreferences-FFCA28?style=for-the-badge&logo=android&logoColor=black)
+![Offline First](https://img.shields.io/badge/Storage-AppDataStore-FFCA28?style=for-the-badge&logo=android&logoColor=black)
 
 > **Note:** The app is actively evolving, so you may encounter minor bugs or experimental features.
 
