@@ -16,13 +16,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.legendAhmed.logiclab.ui.theme.Blue
-import com.legendAhmed.logiclab.ui.theme.Brand
 import com.legendAhmed.logiclab.ui.theme.Danger
 import com.legendAhmed.logiclab.ui.theme.LampOn
 import com.legendAhmed.logiclab.ui.theme.Pal
-import com.legendAhmed.logiclab.ui.theme.SegOn
-import com.legendAhmed.logiclab.ui.theme.Violet
 import kotlin.math.abs
 import kotlin.math.max
 
@@ -64,8 +60,8 @@ internal fun DrawScope.drawWire(
         width = 3.2f, cap = StrokeCap.Round,
         pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) else null
     )
-    if (on) drawPath(path, Brush.linearGradient(listOf(Violet, Blue), start = a, end = b + Offset(0.5f, 0f)), style = style)
-    else drawPath(path, if (dashed) Violet else pal.low, style = style)
+    if (on) drawPath(path, Brush.linearGradient(listOf(pal.primary, pal.secondary), start = a, end = b + Offset(0.5f, 0f)), style = style)
+    else drawPath(path, if (dashed) pal.primary else pal.low, style = style)
 }
 
 /** Text is drawn inside the zoom transform, so its size is given in world dp. align: -1 left, 0 center, 1 right. */
@@ -101,7 +97,7 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
     val oy = n.y + (rh - h) / 2f
     val tl = Offset(ox, oy)
     val center = Offset(ox + w / 2f, oy + h / 2f)
-    val border = if (selected) Violet else pal.ink.copy(alpha = 0.7f)
+    val border = if (selected) pal.primary else pal.ink.copy(alpha = 0.7f)
     val bw = if (selected) 3f else 1.6f
     val corner = CornerRadius(12f)
     val full = c.mode1 == Mode.FULL
@@ -129,7 +125,7 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                     }
                     val col = when {
                         power && !full -> pal.low.copy(alpha = 0.5f)
-                        !power && n.roles[i] == Role.OUT -> Violet
+                        !power && n.roles[i] == Role.OUT -> pal.primary
                         else -> pal.sub
                     }
                     if (i < 7) drawLabel(tm, "${i + 1} $text", Offset(ox + 6f, oy + p.y), 8f, col, -1)
@@ -174,7 +170,7 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                 val sh = 64f
                 val th = 6f
                 fun seg(bit: Int, x: Float, y: Float, ww: Float, hh: Float) =
-                    drawRoundRect(if (mask and bit != 0) SegOn else pal.grid, Offset(x, y), Size(ww, hh), CornerRadius(3f))
+                    drawRoundRect(if (mask and bit != 0) pal.segOn else pal.grid, Offset(x, y), Size(ww, hh), CornerRadius(3f))
                 seg(1, l + 4f, t, sw - 8f, th)
                 seg(2, l + sw - th, t + 4f, th, sh / 2f - 6f)
                 seg(4, l + sw - th, t + sh / 2f + 2f, th, sh / 2f - 6f)
@@ -184,7 +180,7 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                 seg(64, l + 4f, t + sh / 2f - th / 2f, sw - 8f, th)
             }
             k.isSource -> {
-                if (n.on) drawRoundRect(Brand, tl, Size(w, h), corner) else drawRoundRect(pal.card, tl, Size(w, h), corner)
+                if (n.on) drawRoundRect(pal.brand, tl, Size(w, h), corner) else drawRoundRect(pal.card, tl, Size(w, h), corner)
                 drawRoundRect(border, tl, Size(w, h), corner, style = Stroke(bw))
                 val fg = if (n.on) Color.White else pal.ink
                 drawLabel(tm, if (n.on) "1" else "0", Offset(center.x, center.y - 5f), 22f, fg)
@@ -222,13 +218,13 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                 val tri = Path().apply {
                     moveTo(ox + 22f, cy - 11f); lineTo(ox + 22f, cy + 11f); lineTo(ox + 48f, cy); close()
                 }
-                drawPath(tri, if (n.j1) Violet else pal.card)
+                drawPath(tri, if (n.j1) pal.primary else pal.card)
                 drawPath(tri, border, style = Stroke(bw))
                 drawLine(ink, Offset(ox + 48f, cy - 11f), Offset(ox + 48f, cy + 11f), 2.4f)
                 drawLine(ink, Offset(ox + 48f, cy), Offset(ox + w, cy), 2.4f)
             }
             k == Kind.SPST -> {
-                if (n.on) drawRoundRect(Brand, tl, Size(w, h), CornerRadius(10f)) else drawRoundRect(pal.card, tl, Size(w, h), CornerRadius(10f))
+                if (n.on) drawRoundRect(pal.brand, tl, Size(w, h), CornerRadius(10f)) else drawRoundRect(pal.card, tl, Size(w, h), CornerRadius(10f))
                 drawRoundRect(border, tl, Size(w, h), CornerRadius(10f), style = Stroke(bw))
                 drawLabel(tm, if (n.on) "ON" else "OFF", center, 13f, if (n.on) Color.White else pal.ink)
             }
@@ -258,8 +254,8 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
             continue
         }
         drawCircle(pal.card, 5.5f, p)
-        drawCircle(if (n.hi[i]) Blue else pal.low, 4f, p)
-        if (k.isIC && !power && role == Role.OUT) drawCircle(Violet, 6.8f, p, style = Stroke(1.6f))
+        drawCircle(if (n.hi[i]) pal.secondary else pal.low, 4f, p)
+        if (k.isIC && !power && role == Role.OUT) drawCircle(pal.primary, 6.8f, p, style = Stroke(1.6f))
     }
 
     if (n.label.isNotBlank()) {

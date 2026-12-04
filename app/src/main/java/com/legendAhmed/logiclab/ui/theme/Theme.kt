@@ -12,22 +12,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 
-private val DarkColors = darkColorScheme(
-    primary = Violet,
-    secondary = Blue,
-    error = Danger,
-    onPrimary = Color.White,
-    onSecondary = Color.White
-)
-
-private val LightColors = lightColorScheme(
-    primary = Violet,
-    secondary = Blue,
-    error = Danger,
-    onPrimary = Color.White,
-    onSecondary = Color.White
-)
-
 /**
  * Wraps the whole app.
  * Defaults to [isSystemInDarkTheme] unless overridden by the in-app toggle.
@@ -35,9 +19,28 @@ private val LightColors = lightColorScheme(
 @Composable
 fun LogicLabTheme(
     dark: Boolean = isSystemInDarkTheme(),
+    palette: AppPalette = AppPalette.VIOLET,
     content: @Composable () -> Unit
 ) {
-    val scheme = remember(dark) { if (dark) DarkColors else LightColors }
+    val scheme = remember(dark, palette) {
+        if (dark) {
+            darkColorScheme(
+                primary = palette.primary,
+                secondary = palette.secondary,
+                error = Danger,
+                onPrimary = Color.White,
+                onSecondary = Color.White
+            )
+        } else {
+            lightColorScheme(
+                primary = palette.primary,
+                secondary = palette.secondary,
+                error = Danger,
+                onPrimary = Color.White,
+                onSecondary = Color.White
+            )
+        }
+    }
     val view = LocalView.current
 
     if (!view.isInEditMode) {

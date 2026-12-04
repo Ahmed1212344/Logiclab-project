@@ -1,6 +1,9 @@
 package com.legendAhmed.logiclab
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -17,7 +20,115 @@ import org.json.JSONObject
  *  Types
  * ============================================================ */
 
-data class UserAccount(val username: String, val password: String, val plan: String = "Basic", val age: Int = 18)
+enum class UserRole { USER, ORGANIZATION }
+
+enum class StorageMode { APP, EXTERNAL }
+
+data class UserPermissions(
+    val canCreateProject: Boolean = true,
+    val canDeleteProject: Boolean = true,
+    val canEditCircuit: Boolean = true,
+    val canUseFullMode: Boolean = true,
+    val canShareExport: Boolean = true,
+    val canImport: Boolean = true
+)
+
+data class OrganizationProfile(
+    val id: String,
+    val name: String,
+    val department: String,
+    val contact: String,
+    val licenseKey: String,
+    val ownerUsername: String
+)
+
+enum class NotificationType { UPDATE, ANNOUNCEMENT, INVITE, TEAM, SYSTEM }
+
+data class AppNotification(
+    val id: String,
+    val recipientUsername: String,
+    val title: String,
+    val body: String,
+    val type: NotificationType,
+    val timestamp: Long,
+    val read: Boolean = false
+)
+
+data class TeamRoleDef(
+    val name: String,
+    val colorHex: Long
+)
+
+fun defaultTeamRoles(): List<TeamRoleDef> = listOf(
+    TeamRoleDef("Standard", 0xFF64748BL),
+    TeamRoleDef("Admin", 0xFF7C3AEDL)
+)
+
+data class Team(
+    val id: String,
+    val name: String,
+    val description: String,
+    val leaderUsername: String,
+    val inviteKey: String,
+    val members: List<String>,
+    val customRoles: List<TeamRoleDef> = defaultTeamRoles(),
+    val memberRoles: Map<String, String> = emptyMap(),
+    val bannedUsers: List<String> = emptyList()
+) {
+    fun roleNameFor(username: String): String {
+        if (username.equals(leaderUsername, ignoreCase = true)) return "Leader"
+        return memberRoles.entries.firstOrNull { it.key.equals(username, ignoreCase = true) }?.value
+            ?: "Standard"
+    }
+
+    fun roleColorFor(roleName: String): Long {
+        if (roleName.equals("Leader", ignoreCase = true)) return 0xFFF59E0BL
+        return customRoles.firstOrNull { it.name.equals(roleName, ignoreCase = true) }?.colorHex
+            ?: if (roleName.equals("Admin", ignoreCase = true)) 0xFF7C3AEDL else 0xFF64748BL
+    }
+}
+
+data class TeamMessage(
+    val id: String,
+    val senderUsername: String,
+    val text: String,
+    val timestamp: Long
+)
+
+data class TeamPublicProject(
+    val ownerUsername: String,
+    val projectName: String,
+    val data: String
+)
+
+data class OrgActivityLog(
+    val id: String,
+    val orgId: String,
+    val actorUsername: String,
+    val title: String,
+    val detail: String,
+    val type: NotificationType,
+    val timestamp: Long
+)
+
+data class UserAccount(
+    val username: String,
+    val email: String = "",
+    val password: String,
+    val role: UserRole = UserRole.USER,
+    val plan: String = "Basic",
+    val age: Int = 18,
+    val organizationId: String? = null,
+    val customRoleTitle: String = "",
+    val avatarIcon: String = "",
+    val avatarPhotoPath: String? = null,
+    val permissions: UserPermissions = UserPermissions()
+)
+
+sealed class LoginResult {
+    data object Success : LoginResult()
+    data class Error(val message: String) : LoginResult()
+}
 
 /** NORMAL: gates, inputs, outputs only (VCC / GND pins disabled).
  *  FULL: adds Battery, GND, resistors, diodes, transistors; ICs must be powered. */
@@ -303,6 +414,27 @@ class Circuit {
 
     fun add(kind: Kind, x: Float, y: Float, label: String = ""): Node =
         Node(nextId++, kind, x, y, label).also { nodes.add(it) }
+
+    fun pasteFrom(template: Node, centerWorld: Offset): Node {
+        val w = Dim.rw(template)
+        val h = Dim.rh(template)
+        val n = Node(
+            id = nextId++,
+            kind = template.kind,
+            x = centerWorld.x - w / 2f,
+            y = centerWorld.y - h / 2f,
+            label = template.label
+        )
+        n.rot = template.rot
+        n.on = template.on
+        n.value = template.value
+        if (template.kind.isIC && template.roles.size == 14) {
+            for (i in 0 until 14) n.roles[i] = template.roles[i]
+        }
+        nodes.add(n)
+        settle()
+        return n
+    }
 
     fun byId(id: Int): Node? = nodes.firstOrNull { it.id == id }
 
@@ -639,40 +771,386 @@ class History {
     fun clear() { undoStack.clear(); redoStack.clear(); sync() }
 }
 
-class Store(ctx: Context) {
+class Store(private val ctx: Context) {
     private val sp = ctx.getSharedPreferences("logic_lab_v3", Context.MODE_PRIVATE)
 
-    // --- 1. Multi-User Accounts (Stored locally in SharedPreferences) ---
+    // --- 1. Multi-User Accounts, Organizations & Owner Permissions ---
+    private fun parsePermissions(obj: JSONObject?): UserPermissions {
+        if (obj == null) return UserPermissions()
+        return UserPermissions(
+            canCreateProject = obj.optBoolean("create", true),
+            canDeleteProject = obj.optBoolean("delete", true),
+            canEditCircuit = obj.optBoolean("edit", true),
+            canUseFullMode = obj.optBoolean("full", true),
+            canShareExport = obj.optBoolean("export", true),
+            canImport = obj.optBoolean("import", true)
+        )
+    }
+
+    private fun serializePermissions(p: UserPermissions): JSONObject = JSONObject().apply {
+        put("create", p.canCreateProject)
+        put("delete", p.canDeleteProject)
+        put("edit", p.canEditCircuit)
+        put("full", p.canUseFullMode)
+        put("export", p.canShareExport)
+        put("import", p.canImport)
+    }
+
+    fun getOrganizations(): List<OrganizationProfile> {
+        val raw = sp.getString("orgs_json", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        return List(arr.length()) { i ->
+            val obj = arr.getJSONObject(i)
+            OrganizationProfile(
+                id = obj.getString("id"),
+                name = obj.getString("name"),
+                department = obj.optString("dept", ""),
+                contact = obj.optString("contact", ""),
+                licenseKey = obj.optString("key", ""),
+                ownerUsername = obj.optString("owner", "")
+            )
+        }
+    }
+
+    private fun saveOrganizations(orgs: List<OrganizationProfile>) {
+        val arr = JSONArray()
+        orgs.forEach { org ->
+            arr.put(JSONObject().apply {
+                put("id", org.id)
+                put("name", org.name)
+                put("dept", org.department)
+                put("contact", org.contact)
+                put("key", org.licenseKey)
+                put("owner", org.ownerUsername)
+            })
+        }
+        sp.edit().putString("orgs_json", arr.toString()).apply()
+    }
+
+    fun organizationById(orgId: String?): OrganizationProfile? {
+        if (orgId.isNullOrBlank()) return null
+        return getOrganizations().firstOrNull { it.id == orgId }
+    }
+
+    fun organizationMembers(orgId: String): List<UserAccount> =
+        getUsers().filter { it.organizationId == orgId && it.role == UserRole.USER }
+
     fun getUsers(): List<UserAccount> {
         val raw = sp.getString("users_json", "[]") ?: "[]"
         val arr = JSONArray(raw)
         return List(arr.length()) { i ->
             val obj = arr.getJSONObject(i)
-            UserAccount(username = obj.getString("u"), password = obj.getString("p"), plan = obj.optString("plan", "Basic"), age = obj.optInt("age", 18))
+            val roleStr = obj.optString("role", "USER")
+            val role = when (roleStr) {
+                "ORGANIZATION", "ADMIN" -> UserRole.ORGANIZATION
+                else -> UserRole.USER
+            }
+            UserAccount(
+                username = obj.getString("u"),
+                email = obj.optString("email", ""),
+                password = obj.getString("p"),
+                role = role,
+                plan = obj.optString("plan", "Basic"),
+                age = obj.optInt("age", 18),
+                organizationId = obj.optString("orgId", "").ifBlank { null },
+                customRoleTitle = obj.optString("roleTitle", ""),
+                avatarIcon = obj.optString("avatarIcon", ""),
+                avatarPhotoPath = obj.optString("avatarPhoto", "").ifBlank { null },
+                permissions = parsePermissions(obj.optJSONObject("perms"))
+            )
         }
     }
 
-    fun registerUser(username: String, password: String, plan: String = "Basic", age: Int = 18): Boolean {
-        val clean = username.trim()
-        if (clean.isBlank() || password.isBlank()) return false
-        if (getUsers().any { it.username.equals(clean, ignoreCase = true) }) return false
-
-        val arr = JSONArray(sp.getString("users_json", "[]") ?: "[]")
-        arr.put(JSONObject().apply {
-            put("u", clean)
-            put("p", password)
-            put("plan", plan)
-            put("age", age)
-        })
+    private fun saveUsers(users: List<UserAccount>) {
+        val arr = JSONArray()
+        users.forEach { user ->
+            arr.put(JSONObject().apply {
+                put("u", user.username)
+                put("email", user.email)
+                put("p", user.password)
+                put("role", user.role.name)
+                put("plan", user.plan)
+                put("age", user.age)
+                put("orgId", user.organizationId ?: "")
+                put("roleTitle", user.customRoleTitle)
+                put("avatarIcon", user.avatarIcon)
+                put("avatarPhoto", user.avatarPhotoPath ?: "")
+                put("perms", serializePermissions(user.permissions))
+            })
+        }
         sp.edit().putString("users_json", arr.toString()).apply()
+    }
+
+    fun nextDefaultEmpUsername(existingUsers: List<UserAccount> = getUsers()): String {
+        var idx = 1
+        while (existingUsers.any { it.username.equals("Emp#$idx", ignoreCase = true) }) {
+            idx++
+        }
+        return "Emp#$idx"
+    }
+
+    fun registerUser(
+        username: String,
+        email: String,
+        password: String,
+        plan: String = "Basic",
+        age: Int = 18
+    ): Pair<Boolean, String?> {
+        val clean = username.trim()
+        val cleanEmail = email.trim()
+        if (clean.isBlank() || password.isBlank()) return false to "Username and password are required."
+        if (!isValidEmail(cleanEmail)) return false to "Please enter a valid email address."
+        val current = getUsers().toMutableList()
+        if (current.any { it.username.equals(clean, ignoreCase = true) }) {
+            return false to "Username already exists."
+        }
+        if (current.any { it.email.isNotBlank() && it.email.equals(cleanEmail, ignoreCase = true) }) {
+            return false to "An account with this email already exists."
+        }
+        current.add(
+            UserAccount(
+                username = clean,
+                email = cleanEmail,
+                password = password,
+                role = UserRole.USER,
+                plan = plan,
+                age = age,
+                organizationId = null,
+                customRoleTitle = "Standard",
+                permissions = UserPermissions()
+            )
+        )
+        saveUsers(current)
+        return true to null
+    }
+
+    fun registerOrganization(
+        ownerUsername: String,
+        ownerEmail: String,
+        ownerPassword: String,
+        orgName: String,
+        orgDepartment: String,
+        orgContact: String,
+        memberRoles: List<String>,
+        orgKey: String
+    ): Pair<List<UserAccount>?, String?> {
+        val cleanOwner = ownerUsername.trim()
+        val cleanEmail = ownerEmail.trim()
+        val cleanOrg = orgName.trim()
+        val cleanDept = orgDepartment.trim()
+        val cleanContact = orgContact.trim()
+
+        if (cleanOwner.isBlank() || ownerPassword.isBlank()) {
+            return null to "Owner username and password are required."
+        }
+        if (!isValidEmail(cleanEmail)) {
+            return null to "Please enter a valid email address."
+        }
+        if (cleanOrg.isBlank() || cleanDept.isBlank() || cleanContact.isBlank()) {
+            return null to "Please fill in all organization details."
+        }
+        val current = getUsers().toMutableList()
+        if (current.any { it.username.equals(cleanOwner, ignoreCase = true) }) {
+            return null to "Owner username already exists."
+        }
+        if (current.any { it.email.isNotBlank() && it.email.equals(cleanEmail, ignoreCase = true) }) {
+            return null to "An account with this email already exists."
+        }
+
+        val orgId = "org_${System.currentTimeMillis()}"
+        val orgs = getOrganizations().toMutableList()
+        orgs.add(
+            OrganizationProfile(
+                id = orgId,
+                name = cleanOrg,
+                department = cleanDept,
+                contact = cleanContact,
+                licenseKey = orgKey,
+                ownerUsername = cleanOwner
+            )
+        )
+        saveOrganizations(orgs)
+
+        val ownerAccount = UserAccount(
+            username = cleanOwner,
+            email = cleanEmail,
+            password = ownerPassword,
+            role = UserRole.ORGANIZATION,
+            plan = "Organization",
+            age = 25,
+            organizationId = orgId,
+            customRoleTitle = "Owner",
+            permissions = UserPermissions()
+        )
+        current.add(ownerAccount)
+
+        val slug = cleanOrg.lowercase().filter { it.isLetterOrDigit() }.ifBlank { "org" }.take(10)
+        val createdMembers = ArrayList<UserAccount>()
+        memberRoles.forEach { roleInput ->
+            val empName = nextDefaultEmpUsername(current)
+            val empNum = empName.removePrefix("Emp#")
+            val member = UserAccount(
+                username = empName,
+                email = "emp$empNum@$slug.org",
+                password = "emp${empNum}123",
+                role = UserRole.USER,
+                plan = "Organization",
+                age = 22,
+                organizationId = orgId,
+                customRoleTitle = roleInput.trim().ifBlank { "Member" },
+                permissions = UserPermissions()
+            )
+            current.add(member)
+            createdMembers.add(member)
+        }
+        saveUsers(current)
+        return createdMembers to null
+    }
+
+    fun addOrganizationMember(
+        orgId: String,
+        username: String,
+        email: String,
+        password: String,
+        age: Int,
+        customRoleTitle: String,
+        permissions: UserPermissions
+    ): Pair<Boolean, String?> {
+        val clean = username.trim()
+        val cleanEmail = email.trim()
+        if (clean.isBlank() || password.isBlank()) return false to "Username and password cannot be empty."
+        if (cleanEmail.isNotBlank() && !isValidEmail(cleanEmail)) return false to "Invalid email format."
+        val current = getUsers().toMutableList()
+        if (current.any { it.username.equals(clean, ignoreCase = true) }) {
+            return false to "Username already exists."
+        }
+        if (cleanEmail.isNotBlank() && current.any { it.email.equals(cleanEmail, ignoreCase = true) }) {
+            return false to "Email already used by another account."
+        }
+        current.add(
+            UserAccount(
+                username = clean,
+                email = cleanEmail,
+                password = password,
+                role = UserRole.USER,
+                plan = "Organization",
+                age = age.coerceIn(12, 100),
+                organizationId = orgId,
+                customRoleTitle = customRoleTitle.trim().ifBlank { "Member" },
+                permissions = permissions
+            )
+        )
+        saveUsers(current)
+        return true to null
+    }
+
+    fun updateOrganizationMember(
+        oldUsername: String,
+        newUsername: String,
+        email: String,
+        password: String,
+        age: Int,
+        customRoleTitle: String,
+        permissions: UserPermissions
+    ): Pair<Boolean, String?> {
+        val cleanNew = newUsername.trim()
+        val cleanEmail = email.trim()
+        if (cleanNew.isBlank() || password.isBlank()) return false to "Username and password cannot be empty."
+        if (cleanEmail.isNotBlank() && !isValidEmail(cleanEmail)) return false to "Invalid email format."
+        val current = getUsers()
+        val target = current.firstOrNull { it.username.equals(oldUsername, ignoreCase = true) }
+            ?: return false to "Account not found."
+        if (!oldUsername.equals(cleanNew, ignoreCase = true) &&
+            current.any { it.username.equals(cleanNew, ignoreCase = true) }
+        ) {
+            return false to "Username '$cleanNew' is already taken."
+        }
+        if (cleanEmail.isNotBlank() && current.any {
+                !it.username.equals(oldUsername, ignoreCase = true) && it.email.equals(cleanEmail, ignoreCase = true)
+            }
+        ) {
+            return false to "Email '$cleanEmail' is already used."
+        }
+
+        val updatedUsers = current.map { u ->
+            if (u.username.equals(oldUsername, ignoreCase = true)) {
+                u.copy(
+                    username = cleanNew,
+                    email = cleanEmail,
+                    password = password,
+                    age = age.coerceIn(12, 100),
+                    customRoleTitle = customRoleTitle.trim().ifBlank { u.customRoleTitle },
+                    permissions = permissions
+                )
+            } else u
+        }
+        saveUsers(updatedUsers)
+
+        // Migrate saved projects if username changed
+        if (target.username != cleanNew) {
+            val oldPrefix = "u_${target.username}_"
+            val newPrefix = "u_${cleanNew}_"
+            val oldNames = (sp.getString("${oldPrefix}names", "") ?: "").split("\n").filter { it.isNotBlank() }
+            val editor = sp.edit()
+            if (oldNames.isNotEmpty()) {
+                editor.putString("${newPrefix}names", oldNames.joinToString("\n"))
+                oldNames.forEach { proj ->
+                    val data = sp.getString("${oldPrefix}p_$proj", "") ?: ""
+                    editor.putString("${newPrefix}p_$proj", data)
+                    editor.remove("${oldPrefix}p_$proj")
+                }
+                editor.remove("${oldPrefix}names")
+            }
+            if (currentUser()?.equals(target.username, ignoreCase = true) == true) {
+                editor.putString("active_user", cleanNew)
+            }
+            editor.apply()
+        }
+        return true to null
+    }
+
+    fun deleteOrganizationMember(username: String): Boolean {
+        val current = getUsers()
+        val target = current.firstOrNull { it.username.equals(username, ignoreCase = true) } ?: return false
+        if (target.role == UserRole.ORGANIZATION) return false
+        saveUsers(current.filterNot { it.username.equals(username, ignoreCase = true) })
+        if (currentUser()?.equals(username, ignoreCase = true) == true) {
+            logout()
+        }
         return true
     }
 
-    fun login(username: String, password: String): Boolean {
+    fun login(identifier: String, password: String, selectedRole: UserRole = UserRole.USER): LoginResult {
+        val clean = identifier.trim()
         val match = getUsers().firstOrNull {
-            it.username.equals(username.trim(), ignoreCase = true) && it.password == password
-        } ?: return false
+            (it.username.equals(clean, ignoreCase = true) ||
+                (it.email.isNotBlank() && it.email.equals(clean, ignoreCase = true))) &&
+                it.password == password
+        } ?: return LoginResult.Error("Invalid username/email or password.")
+
+        if (match.role != selectedRole) {
+            val expected = if (match.role == UserRole.ORGANIZATION) "Organization" else "User"
+            return LoginResult.Error("This account is registered under $expected. Select $expected role.")
+        }
         sp.edit().putString("active_user", match.username).apply()
+        recordOrgUserActivity(
+            actorUsername = match.username,
+            title = "Signed In",
+            detail = "${match.username} signed into Logic Lab.",
+            type = NotificationType.SYSTEM
+        )
+        return LoginResult.Success
+    }
+
+    fun switchUser(username: String): Boolean {
+        val match = getUsers().firstOrNull { it.username.equals(username, ignoreCase = true) } ?: return false
+        sp.edit().putString("active_user", match.username).apply()
+        recordOrgUserActivity(
+            actorUsername = match.username,
+            title = "Switched Session",
+            detail = "Switched active account to ${match.username}.",
+            type = NotificationType.SYSTEM
+        )
         return true
     }
 
@@ -682,17 +1160,89 @@ class Store(ctx: Context) {
 
     fun currentUser(): String? = sp.getString("active_user", null)
 
-    // --- 2. Per-User Projects (Isolated by active username) ---
+    fun currentUserAccount(): UserAccount? {
+        val name = currentUser() ?: return null
+        return getUsers().firstOrNull { it.username.equals(name, ignoreCase = true) }
+    }
+
+    fun effectivePermissions(): UserPermissions {
+        val acct = currentUserAccount() ?: return UserPermissions()
+        return if (acct.role == UserRole.ORGANIZATION) UserPermissions() else acct.permissions
+    }
+
+    // --- 2. Storage Mode (In-App SharedPreferences vs External Device Folder) ---
+    fun storageMode(): StorageMode {
+        val raw = sp.getString("storage_mode", StorageMode.APP.name)
+        return runCatching { StorageMode.valueOf(raw ?: StorageMode.APP.name) }.getOrDefault(StorageMode.APP)
+    }
+
+    fun setStorageMode(mode: StorageMode) {
+        sp.edit().putString("storage_mode", mode.name).apply()
+    }
+
+    fun externalTreeUri(): String? = sp.getString("external_tree_uri", null)
+
+    fun setExternalTreeUri(uri: Uri?) {
+        if (uri == null) {
+            sp.edit().remove("external_tree_uri").apply()
+            return
+        }
+        runCatching {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            ctx.contentResolver.takePersistableUriPermission(uri, flags)
+        }
+        sp.edit().putString("external_tree_uri", uri.toString()).apply()
+    }
+
+    fun externalFolderLabel(): String {
+        val raw = externalTreeUri() ?: return "Not selected"
+        val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return "Selected folder"
+        val docId = runCatching { DocumentsContract.getTreeDocumentId(uri) }.getOrNull() ?: uri.lastPathSegment
+        return docId?.substringAfterLast(':')?.ifBlank { docId } ?: "Selected folder"
+    }
+
     private fun prefix(): String = "u_${currentUser() ?: "guest"}_"
 
-    fun names(): List<String> =
+    private fun externalEntries(): List<Pair<String, Uri>> {
+        val raw = externalTreeUri() ?: return emptyList()
+        val treeUri = runCatching { Uri.parse(raw) }.getOrNull() ?: return emptyList()
+        val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return emptyList()
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
+        val result = ArrayList<Pair<String, Uri>>()
+        val proj = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+            DocumentsContract.Document.COLUMN_MIME_TYPE
+        )
+        runCatching {
+            ctx.contentResolver.query(childrenUri, proj, null, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext()) {
+                    val docId = cursor.getString(idCol) ?: continue
+                    val displayName = cursor.getString(nameCol) ?: continue
+                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else ""
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
+                    if (displayName.endsWith(".logiclab", ignoreCase = true)) {
+                        val projName = displayName.removeSuffix(".logiclab")
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        result.add(projName to docUri)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun spNames(): List<String> =
         (sp.getString("${prefix()}names", "") ?: "").split("\n").filter { it.isNotBlank() }
 
-    fun read(name: String): String =
+    private fun spRead(name: String): String =
         sp.getString("${prefix()}p_$name", "") ?: ""
 
-    fun save(name: String, data: String) {
-        val list = names().toMutableList()
+    private fun spSave(name: String, data: String) {
+        val list = spNames().toMutableList()
         if (name !in list) list.add(0, name)
         sp.edit()
             .putString("${prefix()}names", list.joinToString("\n"))
@@ -700,20 +1250,850 @@ class Store(ctx: Context) {
             .apply()
     }
 
-    fun delete(name: String) {
-        val list = names().filter { it != name }
+    private fun spDelete(name: String) {
+        val list = spNames().filter { it != name }
         sp.edit()
             .putString("${prefix()}names", list.joinToString("\n"))
             .remove("${prefix()}p_$name")
             .apply()
     }
 
-    // --- 3. Settings & Appearance ---
-    fun darkPref(): Int = sp.getInt("dark", -1)
-    fun setDark(v: Boolean) { sp.edit().putInt("dark", if (v) 1 else 0).apply() }
+    fun names(): List<String> {
+        if (storageMode() == StorageMode.EXTERNAL && externalTreeUri() != null) {
+            val ext = externalEntries().map { it.first }
+            val combined = (ext + spNames()).distinct()
+            return combined
+        }
+        return spNames()
+    }
 
-    fun showGrid(): Boolean = sp.getBoolean("show_grid", true)
-    fun setShowGrid(v: Boolean) { sp.edit().putBoolean("show_grid", v).apply() }
+    fun read(name: String): String {
+        if (storageMode() == StorageMode.EXTERNAL && externalTreeUri() != null) {
+            val match = externalEntries().firstOrNull { it.first == name }
+            if (match != null) {
+                val text = runCatching {
+                    ctx.contentResolver.openInputStream(match.second)?.bufferedReader()?.use { it.readText() }
+                }.getOrNull()
+                if (!text.isNullOrEmpty()) return text
+            }
+        }
+        return spRead(name)
+    }
+
+    fun save(name: String, data: String) {
+        // Always keep in-app copy in sync and write to external folder when External mode is active
+        spSave(name, data)
+        if (storageMode() == StorageMode.EXTERNAL && externalTreeUri() != null) {
+            val raw = externalTreeUri() ?: return
+            val treeUri = runCatching { Uri.parse(raw) }.getOrNull() ?: return
+            val existing = externalEntries().firstOrNull { it.first == name }?.second
+            val targetUri = existing ?: runCatching {
+                val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+                DocumentsContract.createDocument(ctx.contentResolver, parentUri, "text/plain", "$name.logiclab")
+            }.getOrNull()
+            if (targetUri != null) {
+                runCatching {
+                    ctx.contentResolver.openOutputStream(targetUri, "wt")?.bufferedWriter()?.use { it.write(data) }
+                }
+            }
+        }
+    }
+
+    fun delete(name: String) {
+        spDelete(name)
+        if (storageMode() == StorageMode.EXTERNAL && externalTreeUri() != null) {
+            externalEntries().firstOrNull { it.first == name }?.second?.let { uri ->
+                runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, uri) }
+            }
+        }
+        currentUser()?.let { user ->
+            recordOrgUserActivity(user, "Deleted Project", "Deleted circuit '$name'.", NotificationType.SYSTEM)
+        }
+    }
+
+    // --- 3. 8-Character Share Key Export / Import (XXXX-XXXX) ---
+    fun exportWithKey(data: String): String {
+        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+        val json = JSONObject(sp.getString("shared_circuits_json", "{}") ?: "{}")
+        var key: String
+        do {
+            val raw = buildString {
+                repeat(8) { append(alphabet.random()) }
+            }
+            key = "${raw.substring(0, 4)}-${raw.substring(4, 8)}"
+        } while (json.has(key))
+        json.put(key, data)
+        sp.edit().putString("shared_circuits_json", json.toString()).apply()
+        currentUser()?.let { user ->
+            recordOrgUserActivity(user, "Exported Circuit", "Generated share key $key.", NotificationType.INVITE)
+        }
+        return key
+    }
+
+    fun importByKey(rawKey: String): String? {
+        val clean = rawKey.uppercase().filter { it.isLetterOrDigit() }
+        if (clean.length != 8) return null
+        val formatted = "${clean.substring(0, 4)}-${clean.substring(4, 8)}"
+        val json = JSONObject(sp.getString("shared_circuits_json", "{}") ?: "{}")
+        val data = if (json.has(formatted)) json.getString(formatted) else null
+        if (data != null) {
+            currentUser()?.let { user ->
+                recordOrgUserActivity(user, "Imported Circuit", "Imported circuit via key $formatted.", NotificationType.SYSTEM)
+            }
+        }
+        return data
+    }
+
+    // --- 4. Profile Avatar & Per-Account Appearance ---
+    fun updateProfileAvatar(
+        username: String,
+        icon: String? = null,
+        photoUri: Uri? = null,
+        clearPhoto: Boolean = false
+    ) {
+        var newPhotoPath: String? = null
+        if (photoUri != null) {
+            runCatching {
+                val dir = java.io.File(ctx.filesDir, "avatars").apply { mkdirs() }
+                val dest = java.io.File(dir, "av_${System.currentTimeMillis()}.jpg")
+                ctx.contentResolver.openInputStream(photoUri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output) }
+                }
+                if (dest.exists() && dest.length() > 0L) {
+                    newPhotoPath = dest.absolutePath
+                }
+            }
+        }
+        val updated = getUsers().map { u ->
+            if (u.username.equals(username, ignoreCase = true)) {
+                u.copy(
+                    avatarIcon = icon ?: u.avatarIcon,
+                    avatarPhotoPath = when {
+                        clearPhoto -> null
+                        newPhotoPath != null -> newPhotoPath
+                        else -> u.avatarPhotoPath
+                    }
+                )
+            } else u
+        }
+        saveUsers(updated)
+        recordOrgUserActivity(
+            actorUsername = username,
+            title = "Updated Profile Icon",
+            detail = if (photoUri != null) "$username set a custom profile photo." else "$username changed profile icon.",
+            type = NotificationType.SYSTEM
+        )
+    }
+
+    fun darkPref(): Int = sp.getInt("${prefix()}dark", -1)
+    fun setDark(v: Boolean) { sp.edit().putInt("${prefix()}dark", if (v) 1 else 0).apply() }
+
+    fun paletteId(): String = sp.getString("${prefix()}palette_id", "violet") ?: "violet"
+    fun setPaletteId(id: String) { sp.edit().putString("${prefix()}palette_id", id).apply() }
+
+    fun showGrid(): Boolean = sp.getBoolean("${prefix()}show_grid", true)
+    fun setShowGrid(v: Boolean) { sp.edit().putBoolean("${prefix()}show_grid", v).apply() }
+
+    // --- 5. Project Visibility (Private / Public) ---
+    fun isProjectPublic(projectName: String, ownerUsername: String = currentUser() ?: "guest"): Boolean =
+        sp.getBoolean("u_${ownerUsername}_pub_$projectName", false)
+
+    fun setProjectPublic(projectName: String, isPublic: Boolean) {
+        sp.edit().putBoolean("${prefix()}pub_$projectName", isPublic).apply()
+        currentUser()?.let { user ->
+            recordOrgUserActivity(
+                actorUsername = user,
+                title = "Visibility Updated",
+                detail = "Marked '$projectName' as ${if (isPublic) "Public" else "Private"}.",
+                type = NotificationType.SYSTEM
+            )
+        }
+    }
+
+    fun publicProjectsOf(username: String): List<TeamPublicProject> {
+        val userPrefix = "u_${username}_"
+        val userNames = (sp.getString("${userPrefix}names", "") ?: "").split("\n").filter { it.isNotBlank() }
+        return userNames.mapNotNull { projName ->
+            if (sp.getBoolean("${userPrefix}pub_$projName", false)) {
+                val data = sp.getString("${userPrefix}p_$projName", "") ?: ""
+                if (data.isNotBlank()) TeamPublicProject(username, projName, data) else null
+            } else null
+        }
+    }
+
+    // --- 6. In-App Notifications ---
+    private fun allNotifications(): MutableList<AppNotification> {
+        val raw = sp.getString("notifications_json", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        val list = ArrayList<AppNotification>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            val type = runCatching { NotificationType.valueOf(obj.optString("type", "SYSTEM")) }
+                .getOrDefault(NotificationType.SYSTEM)
+            list.add(
+                AppNotification(
+                    id = obj.getString("id"),
+                    recipientUsername = obj.optString("to", "*"),
+                    title = obj.getString("title"),
+                    body = obj.getString("body"),
+                    type = type,
+                    timestamp = obj.optLong("ts", System.currentTimeMillis()),
+                    read = obj.optBoolean("read", false)
+                )
+            )
+        }
+        return list
+    }
+
+    private fun saveNotifications(list: List<AppNotification>) {
+        val arr = JSONArray()
+        list.take(80).forEach { n ->
+            arr.put(JSONObject().apply {
+                put("id", n.id)
+                put("to", n.recipientUsername)
+                put("title", n.title)
+                put("body", n.body)
+                put("type", n.type.name)
+                put("ts", n.timestamp)
+                put("read", n.read)
+            })
+        }
+        sp.edit().putString("notifications_json", arr.toString()).apply()
+    }
+
+    fun ensureWelcomeNotification() {
+        if (!sp.getBoolean("welcome_notif_seeded", false)) {
+            sp.edit().putBoolean("welcome_notif_seeded", true).apply()
+            pushNotification(
+                recipientUsername = "*",
+                title = "Logic Lab Update",
+                body = "New: Teams & Chat, Public/Private projects, Undo Delete, Profile Icons & Per-Account Themes!",
+                type = NotificationType.UPDATE
+            )
+        }
+    }
+
+    fun pushNotification(
+        recipientUsername: String,
+        title: String,
+        body: String,
+        type: NotificationType,
+        mirrorToOrgOwner: Boolean = true
+    ) {
+        val list = allNotifications()
+        val now = System.currentTimeMillis()
+        list.add(
+            0,
+            AppNotification(
+                id = "n_${now}_${(100..999).random()}",
+                recipientUsername = recipientUsername,
+                title = title,
+                body = body,
+                type = type,
+                timestamp = now,
+                read = false
+            )
+        )
+        // Mirror notifications targeted at organization-created users to the Organization owner
+        if (mirrorToOrgOwner && recipientUsername != "*") {
+            val actor = getUsers().firstOrNull { it.username.equals(recipientUsername, ignoreCase = true) }
+            val org = organizationById(actor?.organizationId)
+            if (actor != null && org != null && !org.ownerUsername.equals(actor.username, ignoreCase = true)) {
+                list.add(
+                    0,
+                    AppNotification(
+                        id = "n_${now}_${(100..999).random()}_org",
+                        recipientUsername = org.ownerUsername,
+                        title = "[${actor.username}] $title",
+                        body = body,
+                        type = type,
+                        timestamp = now,
+                        read = false
+                    )
+                )
+                appendOrgActivityEntry(org.id, actor.username, title, body, type, now)
+            }
+        }
+        saveNotifications(list)
+    }
+
+    private fun appendOrgActivityEntry(
+        orgId: String,
+        actorUsername: String,
+        title: String,
+        detail: String,
+        type: NotificationType,
+        timestamp: Long = System.currentTimeMillis()
+    ) {
+        val existing = orgActivities(orgId).toMutableList()
+        existing.add(
+            0,
+            OrgActivityLog(
+                id = "act_${timestamp}_${(100..999).random()}",
+                orgId = orgId,
+                actorUsername = actorUsername,
+                title = title,
+                detail = detail,
+                type = type,
+                timestamp = timestamp
+            )
+        )
+        val arr = JSONArray()
+        existing.take(150).forEach { a ->
+            arr.put(JSONObject().apply {
+                put("id", a.id)
+                put("orgId", a.orgId)
+                put("actor", a.actorUsername)
+                put("title", a.title)
+                put("detail", a.detail)
+                put("type", a.type.name)
+                put("ts", a.timestamp)
+            })
+        }
+        sp.edit().putString("org_activity_$orgId", arr.toString()).apply()
+    }
+
+    fun recordOrgUserActivity(
+        actorUsername: String,
+        title: String,
+        detail: String,
+        type: NotificationType = NotificationType.SYSTEM
+    ) {
+        if (actorUsername.isBlank()) return
+        val actor = getUsers().firstOrNull { it.username.equals(actorUsername, ignoreCase = true) } ?: return
+        val org = organizationById(actor.organizationId) ?: return
+        if (org.ownerUsername.equals(actor.username, ignoreCase = true)) return
+        val now = System.currentTimeMillis()
+        appendOrgActivityEntry(org.id, actor.username, title, detail, type, now)
+        pushNotification(
+            recipientUsername = org.ownerUsername,
+            title = "[${actor.username}] $title",
+            body = detail,
+            type = type,
+            mirrorToOrgOwner = false
+        )
+    }
+
+    fun orgActivities(orgId: String): List<OrgActivityLog> {
+        val raw = sp.getString("org_activity_$orgId", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        return List(arr.length()) { i ->
+            val obj = arr.getJSONObject(i)
+            val type = runCatching { NotificationType.valueOf(obj.optString("type", "SYSTEM")) }
+                .getOrDefault(NotificationType.SYSTEM)
+            OrgActivityLog(
+                id = obj.getString("id"),
+                orgId = obj.optString("orgId", orgId),
+                actorUsername = obj.optString("actor", ""),
+                title = obj.getString("title"),
+                detail = obj.getString("detail"),
+                type = type,
+                timestamp = obj.optLong("ts", System.currentTimeMillis())
+            )
+        }
+    }
+
+    fun clearOrgActivities(orgId: String) {
+        sp.edit().remove("org_activity_$orgId").apply()
+    }
+
+    fun notificationsForUser(username: String): List<AppNotification> =
+        allNotifications().filter {
+            it.recipientUsername == "*" || it.recipientUsername.equals(username, ignoreCase = true)
+        }
+
+    fun unreadNotificationCount(username: String): Int =
+        notificationsForUser(username).count { !it.read }
+
+    fun markAllNotificationsRead(username: String) {
+        val updated = allNotifications().map {
+            if (it.recipientUsername == "*" || it.recipientUsername.equals(username, ignoreCase = true)) {
+                it.copy(read = true)
+            } else it
+        }
+        saveNotifications(updated)
+    }
+
+    fun clearNotifications(username: String) {
+        val remaining = allNotifications().filterNot {
+            it.recipientUsername == "*" || it.recipientUsername.equals(username, ignoreCase = true)
+        }
+        saveNotifications(remaining)
+    }
+
+    // --- 7. Teams, Roles, Moderation & Chat ---
+    fun getTeams(): List<Team> {
+        val raw = sp.getString("teams_json", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        return List(arr.length()) { i ->
+            val obj = arr.getJSONObject(i)
+            val membersArr = obj.optJSONArray("members") ?: JSONArray()
+            val members = List(membersArr.length()) { idx -> membersArr.getString(idx) }
+
+            val rolesArr = obj.optJSONArray("roles")
+            val customRoles = if (rolesArr != null && rolesArr.length() > 0) {
+                List(rolesArr.length()) { idx ->
+                    val r = rolesArr.getJSONObject(idx)
+                    TeamRoleDef(
+                        name = r.getString("name"),
+                        colorHex = r.optLong("color", 0xFF64748BL)
+                    )
+                }
+            } else {
+                defaultTeamRoles()
+            }
+
+            val mRolesObj = obj.optJSONObject("memberRoles")
+            val memberRoles = LinkedHashMap<String, String>()
+            if (mRolesObj != null) {
+                val keys = mRolesObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    memberRoles[k] = mRolesObj.getString(k)
+                }
+            }
+
+            val bannedArr = obj.optJSONArray("banned") ?: JSONArray()
+            val banned = List(bannedArr.length()) { idx -> bannedArr.getString(idx) }
+
+            Team(
+                id = obj.getString("id"),
+                name = obj.getString("name"),
+                description = obj.optString("desc", ""),
+                leaderUsername = obj.getString("leader"),
+                inviteKey = obj.getString("key"),
+                members = members,
+                customRoles = customRoles,
+                memberRoles = memberRoles,
+                bannedUsers = banned
+            )
+        }
+    }
+
+    private fun saveTeams(teams: List<Team>) {
+        val arr = JSONArray()
+        teams.forEach { t ->
+            arr.put(JSONObject().apply {
+                put("id", t.id)
+                put("name", t.name)
+                put("desc", t.description)
+                put("leader", t.leaderUsername)
+                put("key", t.inviteKey)
+                put("members", JSONArray().apply { t.members.forEach { put(it) } })
+                put("roles", JSONArray().apply {
+                    t.customRoles.forEach { r ->
+                        put(JSONObject().apply {
+                            put("name", r.name)
+                            put("color", r.colorHex)
+                        })
+                    }
+                })
+                put("memberRoles", JSONObject().apply {
+                    t.memberRoles.forEach { (k, v) -> put(k, v) }
+                })
+                put("banned", JSONArray().apply { t.bannedUsers.forEach { put(it) } })
+            })
+        }
+        sp.edit().putString("teams_json", arr.toString()).apply()
+    }
+
+    fun teamsForUser(username: String): List<Team> =
+        getTeams().filter { t -> t.members.any { it.equals(username, ignoreCase = true) } }
+
+    fun searchTeams(query: String): List<Team> {
+        val q = query.trim().lowercase()
+        val all = getTeams()
+        if (q.isBlank()) return all
+        return all.filter {
+            it.name.lowercase().contains(q) ||
+                it.description.lowercase().contains(q) ||
+                it.leaderUsername.lowercase().contains(q)
+        }
+    }
+
+    fun createTeam(
+        name: String,
+        description: String,
+        customKey: String,
+        leaderUsername: String
+    ): Pair<Team?, String?> {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return null to "Team name is required."
+        val teams = getTeams().toMutableList()
+        val rawKey = customKey.trim().uppercase().filter { it.isLetterOrDigit() }
+        val finalKey = if (rawKey.isBlank()) {
+            var k: String
+            do {
+                k = generateTeamKey()
+            } while (teams.any { it.inviteKey.equals(k, ignoreCase = true) })
+            k
+        } else {
+            if (rawKey.length < 3) return null to "Custom key must be at least 3 characters."
+            if (teams.any { it.inviteKey.equals(rawKey, ignoreCase = true) }) {
+                return null to "Invite key '$rawKey' is already used by another team."
+            }
+            rawKey
+        }
+        val team = Team(
+            id = "team_${System.currentTimeMillis()}",
+            name = cleanName,
+            description = description.trim(),
+            leaderUsername = leaderUsername,
+            inviteKey = finalKey,
+            members = listOf(leaderUsername),
+            customRoles = defaultTeamRoles(),
+            memberRoles = emptyMap(),
+            bannedUsers = emptyList()
+        )
+        teams.add(0, team)
+        saveTeams(teams)
+        pushNotification(
+            recipientUsername = leaderUsername,
+            title = "Team Created: $cleanName",
+            body = "Share invite key $finalKey so teammates can join and collaborate.",
+            type = NotificationType.INVITE
+        )
+        return team to null
+    }
+
+    fun joinTeamByKey(rawKey: String, username: String): Pair<Team?, String?> {
+        val cleanKey = rawKey.trim().uppercase()
+        if (cleanKey.isBlank()) return null to "Enter a team invite key."
+        val teams = getTeams().toMutableList()
+        val idx = teams.indexOfFirst { it.inviteKey.equals(cleanKey, ignoreCase = true) }
+        if (idx < 0) return null to "No team found with invite key '$cleanKey'."
+        val target = teams[idx]
+        if (target.bannedUsers.any { it.equals(username, ignoreCase = true) }) {
+            return null to "You are banned from joining team '${target.name}'."
+        }
+        if (target.members.any { it.equals(username, ignoreCase = true) }) {
+            return target to null
+        }
+        val newMemberRoles = target.memberRoles.toMutableMap().apply {
+            this[username] = "Standard"
+        }
+        val updated = target.copy(
+            members = target.members + username,
+            memberRoles = newMemberRoles
+        )
+        teams[idx] = updated
+        saveTeams(teams)
+        pushNotification(
+            recipientUsername = target.leaderUsername,
+            title = "New Team Member",
+            body = "$username joined team '${target.name}'.",
+            type = NotificationType.TEAM
+        )
+        recordOrgUserActivity(
+            actorUsername = username,
+            title = "Joined Team '${target.name}'",
+            detail = "$username joined team '${target.name}' (Leader: ${target.leaderUsername}).",
+            type = NotificationType.TEAM
+        )
+        return updated to null
+    }
+
+    fun updateTeamKey(teamId: String, customKey: String): Pair<Team?, String?> {
+        val teams = getTeams().toMutableList()
+        val idx = teams.indexOfFirst { it.id == teamId }
+        if (idx < 0) return null to "Team not found."
+        val raw = customKey.trim().uppercase().filter { it.isLetterOrDigit() }
+        val finalKey = if (raw.isBlank()) {
+            var k: String
+            do {
+                k = generateTeamKey()
+            } while (teams.any { it.id != teamId && it.inviteKey.equals(k, ignoreCase = true) })
+            k
+        } else {
+            if (raw.length < 3) return null to "Custom key must be at least 3 characters."
+            if (teams.any { it.id != teamId && it.inviteKey.equals(raw, ignoreCase = true) }) {
+                return null to "Invite key '$raw' is already in use."
+            }
+            raw
+        }
+        val updated = teams[idx].copy(inviteKey = finalKey)
+        teams[idx] = updated
+        saveTeams(teams)
+        updated.members.forEach { member ->
+            pushNotification(
+                recipientUsername = member,
+                title = "New Team Invite Key",
+                body = "Team '${updated.name}' invite key updated to $finalKey.",
+                type = NotificationType.INVITE
+            )
+        }
+        return updated to null
+    }
+
+    fun setTeamMemberRole(teamId: String, targetUsername: String, roleName: String): Team? {
+        val teams = getTeams().toMutableList()
+        val idx = teams.indexOfFirst { it.id == teamId }
+        if (idx < 0) return null
+        val t = teams[idx]
+        if (targetUsername.equals(t.leaderUsername, ignoreCase = true)) return t
+        val canonicalMember = t.members.firstOrNull { it.equals(targetUsername, ignoreCase = true) } ?: return t
+        val updatedRoles = t.memberRoles.filterKeys { !it.equals(targetUsername, ignoreCase = true) }.toMutableMap()
+        updatedRoles[canonicalMember] = roleName
+        val updated = t.copy(memberRoles = updatedRoles)
+        teams[idx] = updated
+        saveTeams(teams)
+        pushNotification(
+            recipientUsername = canonicalMember,
+            title = "Team Role Updated",
+            body = "Your role in '${t.name}' is now $roleName.",
+            type = NotificationType.TEAM
+        )
+        recordOrgUserActivity(
+            actorUsername = t.leaderUsername,
+            title = "Updated Team Role",
+            detail = "Set $canonicalMember's role in '${t.name}' to $roleName.",
+            type = NotificationType.TEAM
+        )
+        return updated
+    }
+
+    fun saveCustomTeamRole(teamId: String, roleName: String, colorHex: Long): Pair<Team?, String?> {
+        val clean = roleName.trim()
+        if (clean.isBlank()) return null to "Role name cannot be empty."
+        if (clean.equals("Leader", ignoreCase = true)) return null to "'Leader' is reserved for the team creator."
+        val teams = getTeams().toMutableList()
+        val idx = teams.indexOfFirst { it.id == teamId }
+        if (idx < 0) return null to "Team not found."
+        val t = teams[idx]
+        val list = t.customRoles.toMutableList()
+        val existingIdx = list.indexOfFirst { it.name.equals(clean, ignoreCase = true) }
+        if (existingIdx >= 0) {
+            list[existingIdx] = list[existingIdx].copy(colorHex = colorHex)
+        } else {
+            list.add(TeamRoleDef(clean, colorHex))
+        }
+        val updated = t.copy(customRoles = list)
+        teams[idx] = updated
+        saveTeams(teams)
+        return updated to null
+    }
+
+    fun deleteCustomTeamRole(teamId: String, roleName: String): Team? {
+        if (roleName.equals("Standard", ignoreCase = true) || roleName.equals("Admin", ignoreCase = true)) {
+            return null
+        }
+        val teams = getTeams().toMutableList()
+        val idx = teams.indexOfFirst { it.id == teamId }
+        if (idx < 0) return null
+        val t = teams[idx]
+        val remainingRoles = t.customRoles.filterNot { it.name.equals(roleName, ignoreCase = true) }
+        val updatedMemberRoles = t.memberRoles.mapValues { (_, r) ->
+            if (r.equals(roleName, ignoreCase = true)) "Standard" else r
+        }
+        val updated = t.copy(customRoles = remainingRoles, memberRoles = updatedMemberRoles)
+        teams[idx] = updated
+        saveTeams(teams)
+        return updated
+    }
+
+    fun leaveTeam(teamId: String, username: String): Boolean {
+        val teams = getTeams().toMutableList()
+        val idx = teams.indexOfFirst { it.id == teamId }
+        if (idx < 0) return false
+        val t = teams[idx]
+        val remainingMembers = t.members.filterNot { it.equals(username, ignoreCase = true) }
+        val updatedRoles = t.memberRoles.filterKeys { !it.equals(username, ignoreCase = true) }.toMutableMap()
+
+        if (t.leaderUsername.equals(username, ignoreCase = true)) {
+            if (remainingMembers.isEmpty()) {
+                teams.removeAt(idx)
+                saveTeams(teams)
+            } else {
+                val nextLeader = remainingMembers.firstOrNull {
+                    t.roleNameFor(it).equals("Admin", ignoreCase = true)
+                } ?: remainingMembers.first()
+                updatedRoles.remove(nextLeader)
+                teams[idx] = t.copy(
+                    leaderUsername = nextLeader,
+                    members = remainingMembers,
+                    memberRoles = updatedRoles
+                )
+                saveTeams(teams)
+                pushNotification(
+                    recipientUsername = nextLeader,
+                    title = "You Are Now Team Leader",
+                    body = "$username left '${t.name}'. Leadership was transferred to you.",
+                    type = NotificationType.TEAM
+                )
+            }
+        } else {
+            teams[idx] = t.copy(members = remainingMembers, memberRoles = updatedRoles)
+            saveTeams(teams)
+            pushNotification(
+                recipientUsername = t.leaderUsername,
+                title = "Member Left Team",
+                body = "$username left team '${t.name}'.",
+                type = NotificationType.TEAM
+            )
+        }
+        recordOrgUserActivity(
+            actorUsername = username,
+            title = "Left Team '${t.name}'",
+            detail = "$username left team '${t.name}'.",
+            type = NotificationType.TEAM
+        )
+        return true
+    }
+
+    fun kickTeamMember(teamId: String, targetUsername: String): Team? {
+        val teams = getTeams().toMutableList()
+        val idx = teams.indexOfFirst { it.id == teamId }
+        if (idx < 0) return null
+        val t = teams[idx]
+        if (targetUsername.equals(t.leaderUsername, ignoreCase = true)) return t
+        val updated = t.copy(
+            members = t.members.filterNot { it.equals(targetUsername, ignoreCase = true) },
+            memberRoles = t.memberRoles.filterKeys { !it.equals(targetUsername, ignoreCase = true) }
+        )
+        teams[idx] = updated
+        saveTeams(teams)
+        pushNotification(
+            recipientUsername = targetUsername,
+            title = "Kicked from Team '${t.name}'",
+            body = "The team leader removed you from '${t.name}'.",
+            type = NotificationType.TEAM
+        )
+        recordOrgUserActivity(
+            actorUsername = t.leaderUsername,
+            title = "Kicked Team Member",
+            detail = "Kicked $targetUsername from '${t.name}'.",
+            type = NotificationType.TEAM
+        )
+        return updated
+    }
+
+    fun banTeamMember(teamId: String, targetUsername: String): Team? {
+        val teams = getTeams().toMutableList()
+        val idx = teams.indexOfFirst { it.id == teamId }
+        if (idx < 0) return null
+        val t = teams[idx]
+        if (targetUsername.equals(t.leaderUsername, ignoreCase = true)) return t
+        val banned = if (t.bannedUsers.any { it.equals(targetUsername, ignoreCase = true) }) {
+            t.bannedUsers
+        } else {
+            t.bannedUsers + targetUsername
+        }
+        val updated = t.copy(
+            members = t.members.filterNot { it.equals(targetUsername, ignoreCase = true) },
+            memberRoles = t.memberRoles.filterKeys { !it.equals(targetUsername, ignoreCase = true) },
+            bannedUsers = banned
+        )
+        teams[idx] = updated
+        saveTeams(teams)
+        pushNotification(
+            recipientUsername = targetUsername,
+            title = "Banned from Team '${t.name}'",
+            body = "The team leader banned you from '${t.name}'.",
+            type = NotificationType.TEAM
+        )
+        recordOrgUserActivity(
+            actorUsername = t.leaderUsername,
+            title = "Banned Team Member",
+            detail = "Banned $targetUsername from '${t.name}'.",
+            type = NotificationType.TEAM
+        )
+        return updated
+    }
+
+    fun unbanTeamMember(teamId: String, targetUsername: String): Team? {
+        val teams = getTeams().toMutableList()
+        val idx = teams.indexOfFirst { it.id == teamId }
+        if (idx < 0) return null
+        val t = teams[idx]
+        val updated = t.copy(
+            bannedUsers = t.bannedUsers.filterNot { it.equals(targetUsername, ignoreCase = true) }
+        )
+        teams[idx] = updated
+        saveTeams(teams)
+        pushNotification(
+            recipientUsername = targetUsername,
+            title = "Unbanned from Team '${t.name}'",
+            body = "You were unbanned from '${t.name}' and can rejoin using invite key ${t.inviteKey}.",
+            type = NotificationType.TEAM
+        )
+        return updated
+    }
+
+    fun teamPublicProjects(team: Team): List<TeamPublicProject> =
+        team.members.flatMap { member -> publicProjectsOf(member) }
+
+    fun teamMessages(teamId: String): List<TeamMessage> {
+        val raw = sp.getString("team_chat_$teamId", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        return List(arr.length()) { i ->
+            val obj = arr.getJSONObject(i)
+            TeamMessage(
+                id = obj.getString("id"),
+                senderUsername = obj.getString("sender"),
+                text = obj.getString("text"),
+                timestamp = obj.optLong("ts", System.currentTimeMillis())
+            )
+        }
+    }
+
+    fun sendTeamMessage(teamId: String, senderUsername: String, text: String) {
+        val clean = text.trim()
+        if (clean.isBlank()) return
+        val existing = teamMessages(teamId).toMutableList()
+        existing.add(
+            TeamMessage(
+                id = "m_${System.currentTimeMillis()}",
+                senderUsername = senderUsername,
+                text = clean,
+                timestamp = System.currentTimeMillis()
+            )
+        )
+        val arr = JSONArray()
+        existing.takeLast(120).forEach { m ->
+            arr.put(JSONObject().apply {
+                put("id", m.id)
+                put("sender", m.senderUsername)
+                put("text", m.text)
+                put("ts", m.timestamp)
+            })
+        }
+        sp.edit().putString("team_chat_$teamId", arr.toString()).apply()
+        val teamName = getTeams().firstOrNull { it.id == teamId }?.name ?: "Team"
+        recordOrgUserActivity(
+            actorUsername = senderUsername,
+            title = "Team Chat in '$teamName'",
+            detail = "$senderUsername: \"${clean.take(80)}\"",
+            type = NotificationType.TEAM
+        )
+    }
+}
+
+fun formatShareKeyInput(input: String): String {
+    val clean = input.uppercase().filter { it.isLetterOrDigit() }.take(8)
+    return if (clean.length > 4) "${clean.substring(0, 4)}-${clean.substring(4)}" else clean
+}
+
+fun isValidEmail(email: String): Boolean {
+    val t = email.trim()
+    val at = t.indexOf('@')
+    if (at <= 0 || at >= t.length - 3) return false
+    val domain = t.substring(at + 1)
+    val dot = domain.lastIndexOf('.')
+    return dot > 0 && dot < domain.length - 1 && !t.contains(' ')
+}
+
+fun generateOtpCode(): String = (100000..999999).random().toString()
+
+fun generateOrgKey(): String {
+    val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    val raw = buildString { repeat(12) { append(alphabet.random()) } }
+    return "${raw.substring(0, 4)}-${raw.substring(4, 8)}-${raw.substring(8, 12)}"
+}
+
+fun generateTeamKey(): String {
+    val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return buildString { repeat(4) { append(alphabet.random()) } }
 }
 
 class AppState {
