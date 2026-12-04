@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+
 // Design Imports
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -49,6 +50,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 // RunTime & UI Imports
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,10 +78,12 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 // Project Imports
+
 import com.legendAhmed.logiclab.ui.theme.Brand
 import com.legendAhmed.logiclab.ui.theme.LogicLabTheme
 import com.legendAhmed.logiclab.ui.theme.Pal
 import com.legendAhmed.logiclab.ui.theme.Violet
+
 // Kotline Imports
 import kotlinx.coroutines.delay
 import kotlin.math.max
