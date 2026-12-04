@@ -1,8 +1,12 @@
 # ⚡ Logic Lab — Interactive Digital & Analog Circuit Simulator
+> **Logic Lab is A native, offline-first Android application built with Kotlin and Jetpack Compose that allows students and electronics enthusiasts to design, simulate, and test digital logic circuits and basic analog electronics directly on their mobile devices.**
 
-**Logic Lab** is a native, offline-first Android application built with **Kotlin** and **Jetpack Compose** that allows students and electronics enthusiasts to design, simulate, and test digital logic circuits and basic analog electronics directly on their mobile devices.
+![Android](https://img.shields.io/badge/Platform-Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)
+![Offline First](https://img.shields.io/badge/Storage-Local%20SharedPreferences-FFCA28?style=for-the-badge&logo=android&logoColor=black)
 
-**Note** The app is still in development So you May receive bugs or errors
+> **Note:** The app is actively evolving, so you may encounter minor bugs or experimental features.
 
 ## 📱 Features
 
