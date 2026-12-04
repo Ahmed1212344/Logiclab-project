@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -94,6 +95,10 @@ import com.legendAhmed.logiclab.ui.theme.Pal
 import kotlinx.coroutines.delay
 import kotlin.math.max
 
+private val EDITOR_TOOLS = listOf("move" to "Move", "pan" to "Pan", "erase" to "Erase", "label" to "Label")
+private val NORMAL_PALETTE_GROUPS = listOf("Gates", "Inputs", "Outputs")
+private val FULL_PALETTE_GROUPS = listOf("Gates", "Inputs", "Outputs", "Power", "Parts")
+
 /* ============================ Activity ============================ */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -108,13 +113,18 @@ class MainActivity : ComponentActivity() {
 fun App(store: Store) {
     val ctx = LocalContext.current
     val sysDark = isSystemInDarkTheme()
-    var themePref by remember { mutableStateOf(store.darkPref()) }
-    var selectedPalette by remember { mutableStateOf(AppPalette.fromId(store.paletteId())) }
-    var storageMode by remember { mutableStateOf(store.storageMode()) }
-    var externalFolderName by remember { mutableStateOf(store.externalFolderLabel()) }
-    var activeUser by remember { mutableStateOf(store.currentUser()) }
-    var showSplash by remember { mutableStateOf(activeUser == null) }
-    var showGrid by remember { mutableStateOf(store.showGrid()) }
+    var storeReady by remember(store) { mutableStateOf(store.isReady) }
+    var themePref by remember(store) { mutableStateOf(if (storeReady) store.darkPref() else -1) }
+    var selectedPalette by remember(store) {
+        mutableStateOf(if (storeReady) AppPalette.fromId(store.paletteId()) else AppPalette.fromId("violet"))
+    }
+    var storageMode by remember(store) { mutableStateOf(if (storeReady) store.storageMode() else StorageMode.APP) }
+    var externalFolderName by remember(store) {
+        mutableStateOf(if (storeReady) store.externalFolderLabel() else "Not selected")
+    }
+    var activeUser by remember(store) { mutableStateOf(if (storeReady) store.currentUser() else null) }
+    var showSplash by remember(store) { mutableStateOf(activeUser == null) }
+    var showGrid by remember(store) { mutableStateOf(if (storeReady) store.showGrid() else true) }
 
     fun seedDemosIfEmpty() {
         if (store.names().isEmpty()) {
@@ -124,6 +134,21 @@ fun App(store: Store) {
                 store.save(n, c.serialize())
             }
         }
+    }
+
+    LaunchedEffect(store) {
+        if (!store.isReady) {
+            store.awaitReady()
+        }
+        seedDemosIfEmpty()
+        themePref = store.darkPref()
+        selectedPalette = AppPalette.fromId(store.paletteId())
+        storageMode = store.storageMode()
+        externalFolderName = store.externalFolderLabel()
+        activeUser = store.currentUser()
+        showSplash = activeUser == null
+        showGrid = store.showGrid()
+        storeReady = true
     }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
@@ -161,17 +186,6 @@ fun App(store: Store) {
     val app = remember { AppState() }
     val circuit = remember { Circuit() }
     val history = remember { History() }
-
-    remember {
-        if (store.names().isEmpty()) {
-            listOf("SR latch" to "SR", "Full adder" to "FULLADD", "Half adder" to "HALF").forEach { (n, k) ->
-                val c = Circuit()
-                buildDemo(c, k)
-                store.save(n, c.serialize())
-            }
-        }
-        true
-    }
 
     val toggleTheme = {
         val nextDark = !dark
@@ -212,7 +226,11 @@ fun App(store: Store) {
 
     LogicLabTheme(dark = dark, palette = selectedPalette) {
         Box(Modifier.fillMaxSize().background(pal.bg)) {
-            if (activeUser == null && showSplash) {
+            if (!storeReady) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = pal.primary)
+                }
+            } else if (activeUser == null && showSplash) {
                 SplashScreen(pal = pal, onExplore = { showSplash = false })
             } else if (activeUser == null) {
                 LoginScreen(
@@ -312,7 +330,7 @@ fun NewProjectScreen(
     val ctx = LocalContext.current
     var mode by remember { mutableStateOf(Mode.NORMAL) }
     val templates = remember(mode) {
-        lessons.filter { it.mode == mode }.sortedBy { if (it.key in listOf("HALF", "FULLADD", "SR")) 0 else 1 }
+        lessons.filter { it.mode == mode }.sortedBy { if (it.key == "HALF" || it.key == "FULLADD" || it.key == "SR") 0 else 1 }
     }
 
     BackHandler { onBack() }
@@ -399,7 +417,7 @@ fun NewProjectScreen(
                 }
             }
             item { Text("Or start from a template", color = pal.sub, fontSize = 13.sp) }
-            items(templates) { l ->
+            items(templates, key = { it.key }) { l ->
                 val shape = RoundedCornerShape(20.dp)
                 Row(
                     Modifier
@@ -652,8 +670,14 @@ fun EditorScreen(
     LaunchedEffect(running) {
         if (running) while (true) {
             delay(800)
-            val clocks = circuit.nodes.filter { it.kind == Kind.CLOCK }
-            if (clocks.isNotEmpty()) { clocks.forEach { it.on = !it.on }; circuit.settle() }
+            var hasClock = false
+            for (n in circuit.nodes) {
+                if (n.kind == Kind.CLOCK) {
+                    n.on = !n.on
+                    hasClock = true
+                }
+            }
+            if (hasClock) circuit.settle()
         }
     }
 
@@ -774,7 +798,7 @@ fun EditorScreen(
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf("move" to "Move", "pan" to "Pan", "erase" to "Erase", "label" to "Label").forEach { (k, t) ->
+            EDITOR_TOOLS.forEach { (k, t) ->
                 Pill(t, tool == k, pal) { tool = k }
             }
             if (tool == "move" && selected != null && perms.canEditCircuit) {
@@ -1045,8 +1069,10 @@ fun EditorScreen(
                         .padding(top = 6.dp)
                 )
             } else {
-                val groups = if (circuit.mode1 == Mode.FULL) listOf("Gates", "Inputs", "Outputs", "Power", "Parts")
-                else listOf("Gates", "Inputs", "Outputs")
+                val groupedKinds = remember(circuit.mode1) {
+                    val groups = if (circuit.mode1 == Mode.FULL) FULL_PALETTE_GROUPS else NORMAL_PALETTE_GROUPS
+                    groups.map { g -> g to Kind.entries.filter { it.group == g } }
+                }
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
@@ -1061,10 +1087,10 @@ fun EditorScreen(
                         Text("Add element", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
                         Text("Close", color = pal.primary, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { showPalette = false }.padding(6.dp))
                     }
-                    groups.forEach { g ->
+                    groupedKinds.forEach { (g, itemsInGroup) ->
                         Text(g, color = pal.sub, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Kind.values().filter { it.group == g }.forEach { k ->
+                            itemsInGroup.forEach { k ->
                                 Pill(if (k.isIC) "${k.label} ${k.chip}" else k.label, false, pal) { addNode(k) }
                             }
                         }
@@ -1286,7 +1312,8 @@ fun TruthTableDialog(t: TTResult, page: Int, pal: Pal, onPageChange: (Int) -> Un
                     }
 
                     LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                        items(t.rows) { r ->
+                        items(t.rows.size) { rowIdx ->
+                            val r = t.rows[rowIdx]
                             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                                 r.forEachIndexed { i, v ->
                                     Text(

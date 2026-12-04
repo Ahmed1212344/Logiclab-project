@@ -513,10 +513,14 @@ fun TeamDetailScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(publicProjects, key = { "${it.ownerUsername}_${it.projectName}" }) { proj ->
-                            val lines = proj.data.lines()
-                            val nodeCount = lines.count { it.startsWith("N|") }
-                            val wireCount = lines.count { it.startsWith("W|") }
-                            val modeName = if (lines.any { it == "M|FULL" }) "Full" else "Normal"
+                            val (nodeCount, wireCount, modeName) = remember(proj.data) {
+                                val lines = proj.data.lines()
+                                Triple(
+                                    lines.count { it.startsWith("N|") },
+                                    lines.count { it.startsWith("W|") },
+                                    if (lines.any { it == "M|FULL" }) "Full" else "Normal"
+                                )
+                            }
                             val ownerAcct = usersMap[proj.ownerUsername.lowercase()]
                             val shape = RoundedCornerShape(18.dp)
                             Row(

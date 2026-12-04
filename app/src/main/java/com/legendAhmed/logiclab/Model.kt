@@ -4,13 +4,31 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.SharedPreferencesMigration
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -24,6 +42,7 @@ enum class UserRole { USER, ORGANIZATION }
 
 enum class StorageMode { APP, EXTERNAL }
 
+@Immutable
 data class UserPermissions(
     val canCreateProject: Boolean = true,
     val canDeleteProject: Boolean = true,
@@ -33,6 +52,7 @@ data class UserPermissions(
     val canImport: Boolean = true
 )
 
+@Immutable
 data class OrganizationProfile(
     val id: String,
     val name: String,
@@ -44,6 +64,7 @@ data class OrganizationProfile(
 
 enum class NotificationType { UPDATE, ANNOUNCEMENT, INVITE, TEAM, SYSTEM }
 
+@Immutable
 data class AppNotification(
     val id: String,
     val recipientUsername: String,
@@ -54,6 +75,7 @@ data class AppNotification(
     val read: Boolean = false
 )
 
+@Immutable
 data class TeamRoleDef(
     val name: String,
     val colorHex: Long
@@ -64,6 +86,7 @@ fun defaultTeamRoles(): List<TeamRoleDef> = listOf(
     TeamRoleDef("Admin", 0xFF7C3AEDL)
 )
 
+@Immutable
 data class Team(
     val id: String,
     val name: String,
@@ -88,6 +111,7 @@ data class Team(
     }
 }
 
+@Immutable
 data class TeamMessage(
     val id: String,
     val senderUsername: String,
@@ -95,12 +119,14 @@ data class TeamMessage(
     val timestamp: Long
 )
 
+@Immutable
 data class TeamPublicProject(
     val ownerUsername: String,
     val projectName: String,
     val data: String
 )
 
+@Immutable
 data class OrgActivityLog(
     val id: String,
     val orgId: String,
@@ -111,6 +137,7 @@ data class OrgActivityLog(
     val timestamp: Long
 )
 
+@Immutable
 data class UserAccount(
     val username: String,
     val email: String = "",
@@ -224,6 +251,21 @@ fun gateFn(k: Kind, ins: List<Boolean>): Boolean {
         Kind.XNOR -> ins.count { it } % 2 == 0
         Kind.NOT -> !ins.any { it }
         Kind.BUF -> ins.any { it }
+        else -> false
+    }
+}
+
+private inline fun evalGate(k: Kind, ins: List<Int>, crossinline isHigh: (Int) -> Boolean): Boolean {
+    if (ins.isEmpty()) return false
+    return when (k) {
+        Kind.AND -> ins.all { isHigh(it) }
+        Kind.OR -> ins.any { isHigh(it) }
+        Kind.NAND -> !ins.all { isHigh(it) }
+        Kind.NOR -> !ins.any { isHigh(it) }
+        Kind.XOR -> (ins.count { isHigh(it) } and 1) == 1
+        Kind.XNOR -> (ins.count { isHigh(it) } and 1) == 0
+        Kind.NOT -> !ins.any { isHigh(it) }
+        Kind.BUF -> ins.any { isHigh(it) }
         else -> false
     }
 }
@@ -348,7 +390,11 @@ object Dim {
         k.isIC -> (i + 1).toString()
         k == Kind.LAMP || k == Kind.BATTERY -> if (i == 0) "+" else "-"
         k == Kind.DIODE -> if (i == 0) "A" else "K"
-        k == Kind.NPN || k == Kind.PNP -> listOf("B", "C", "E")[i]
+        k == Kind.NPN || k == Kind.PNP -> when (i) {
+            0 -> "B"
+            1 -> "C"
+            else -> "E"
+        }
         else -> ""
     }
 }
@@ -364,9 +410,16 @@ private class Nets {
         var r = x
         while (true) {
             val p = parent[r]
-            if (p == null || p == r) return r
+            if (p == null || p == r) break
             r = p
         }
+        var cur = x
+        while (cur != r) {
+            val p = parent[cur] ?: break
+            parent[cur] = r
+            cur = p
+        }
+        return r
     }
 
     fun union(a: Int, b: Int) {
@@ -406,6 +459,7 @@ private fun solve(a: Array<DoubleArray>, b: DoubleArray): DoubleArray? {
 class Circuit {
     val nodes = mutableStateListOf<Node>()
     val wires = mutableStateListOf<Wire>()
+    private val nodeMap = HashMap<Int, Node>()
     var mode1 by mutableStateOf(Mode.NORMAL)
     var tick by mutableStateOf(0)
     private var nextId = 1
@@ -413,7 +467,10 @@ class Circuit {
     private fun key(id: Int, pin: Int) = id * 32 + pin
 
     fun add(kind: Kind, x: Float, y: Float, label: String = ""): Node =
-        Node(nextId++, kind, x, y, label).also { nodes.add(it) }
+        Node(nextId++, kind, x, y, label).also {
+            nodes.add(it)
+            nodeMap[it.id] = it
+        }
 
     fun pasteFrom(template: Node, centerWorld: Offset): Node {
         val w = Dim.rw(template)
@@ -432,18 +489,25 @@ class Circuit {
             for (i in 0 until 14) n.roles[i] = template.roles[i]
         }
         nodes.add(n)
+        nodeMap[n.id] = n
         settle()
         return n
     }
 
-    fun byId(id: Int): Node? = nodes.firstOrNull { it.id == id }
+    fun byId(id: Int): Node? = nodeMap[id]
 
     fun remove(n: Node) {
         wires.removeAll { it.a == n.id || it.b == n.id }
         nodes.remove(n)
+        nodeMap.remove(n.id)
     }
 
-    fun clearAll() { wires.clear(); nodes.clear(); nextId = 1 }
+    fun clearAll() {
+        wires.clear()
+        nodes.clear()
+        nodeMap.clear()
+        nextId = 1
+    }
 
     fun hasFullParts(): Boolean = nodes.any { it.kind.fullOnly }
 
@@ -489,30 +553,36 @@ class Circuit {
         val ics = nodes.filter { it.kind.isIC }
         val units = ics.associateWith { unitsOf(it) }
 
-        fun highSet(): HashSet<Int> {
-            val s = HashSet<Int>()
+        val high = HashSet<Int>()
+        fun rebuildHighSet() {
+            high.clear()
             for (n in nodes) {
-                if (n.kind.isSource && n.on) s.add(nets.find(key(n.id, 0)))
-                if (n.kind.isIC) for (u in units[n]!!) if (n.memo[u.out]) s.add(nets.find(key(n.id, u.out)))
+                if (n.kind.isSource && n.on) high.add(nets.find(key(n.id, 0)))
+                if (n.kind.isIC) {
+                    val us = units[n]!!
+                    for (u in us) if (n.memo[u.out]) high.add(nets.find(key(n.id, u.out)))
+                }
             }
-            return s
         }
+        rebuildHighSet()
 
         // Gates are updated one after another, so feedback circuits (latches) settle and hold state.
         for (iter in 0 until 100) {
             var changed = false
             for (n in ics) {
-                for (u in units[n]!!) {
-                    val high = highSet()
-                    val ins = u.ins.map { high.contains(nets.find(key(n.id, it))) }
-                    val v = gateFn(n.kind, ins)
-                    if (v != n.memo[u.out]) { n.memo[u.out] = v; changed = true }
+                val us = units[n]!!
+                for (u in us) {
+                    val v = evalGate(n.kind, u.ins) { high.contains(nets.find(key(n.id, it))) }
+                    if (v != n.memo[u.out]) {
+                        n.memo[u.out] = v
+                        changed = true
+                        rebuildHighSet()
+                    }
                 }
             }
             if (!changed) break
         }
 
-        val high = highSet()
         for (n in nodes) {
             for (i in n.hi.indices) n.hi[i] = high.contains(nets.find(key(n.id, i)))
             n.lit = n.kind == Kind.LAMP && n.hi[0]
@@ -549,7 +619,8 @@ class Circuit {
             if (r != refRoot && !idx.containsKey(r)) idx[r] = idx.size
         }
         val size = idx.size
-        val pnet = HashMap<Int, IntArray>()
+        val pnet = HashMap<Int, IntArray>(nodes.size)
+        val icUnits = HashMap<Int, List<GateUnit>>()
         for (nd in nodes) {
             pnet[nd.id] = IntArray(Dim.pinCount(nd.kind)) { i ->
                 val k = key(nd.id, i)
@@ -558,11 +629,14 @@ class Circuit {
                     if (r == refRoot) -1 else idx[r]!!
                 }
             }
+            if (nd.kind.isIC) icUnits[nd.id] = unitsOf(nd)
         }
 
         var x = DoubleArray(size)
         fun volt(i: Int): Double = if (i < 0) 0.0 else x[i]
         val powered = HashMap<Int, Boolean>()
+        val a = Array(size) { DoubleArray(size) }
+        val b = DoubleArray(size)
 
         fun upd(nd: Node, p: Int, q: Int, vf: Double): Boolean {
             val on = p != NONE && q != NONE && volt(p) - volt(q) > vf
@@ -572,9 +646,11 @@ class Circuit {
         }
 
         for (iter in 0 until 150) {
-            val a = Array(size) { DoubleArray(size) }
-            val b = DoubleArray(size)
-            for (i in 0 until size) a[i][i] += 1e-9
+            for (i in 0 until size) {
+                a[i].fill(0.0)
+                a[i][i] = 1e-9
+            }
+            b.fill(0.0)
 
             fun g(p: Int, q: Int, gg: Double) {
                 if (p == NONE || q == NONE) return
@@ -609,7 +685,7 @@ class Circuit {
                         val gnd = volt(p[6])
                         val pw = p[13] != NONE && p[6] != NONE && vcc - gnd > 3.0
                         powered[nd.id] = pw
-                        if (pw) for (u in unitsOf(nd)) {
+                        if (pw) for (u in icUnits[nd.id]!!) {
                             g(p[u.out], p[6], 0.02)
                             if (nd.memo[u.out]) cur(p[u.out], p[6], 0.02 * (vcc - gnd))
                         }
@@ -644,8 +720,8 @@ class Circuit {
                 val pw = powered[nd.id] ?: false
                 val gnd = volt(p[6])
                 val thr = gnd + 0.5 * (volt(p[13]) - gnd)
-                for (u in unitsOf(nd)) {
-                    val v = pw && gateFn(nd.kind, u.ins.map { volt(p[it]) > thr })
+                for (u in icUnits[nd.id]!!) {
+                    val v = pw && evalGate(nd.kind, u.ins) { volt(p[it]) > thr }
                     if (v != nd.memo[u.out]) { nd.memo[u.out] = v; logic = true; break@outer }
                 }
             }
@@ -685,7 +761,7 @@ class Circuit {
         clearAll()
         mode1 = Mode.NORMAL
         var maxId = 0
-        text.lines().forEach { line ->
+        text.lineSequence().forEach { line ->
             val p = line.split("|")
             when (p.firstOrNull()) {
                 "M" -> {
@@ -712,6 +788,7 @@ class Circuit {
                                 }
                             }
                             nodes.add(n)
+                            nodeMap[id] = n
                             maxId = max(maxId, id)
                         }
                     }
@@ -771,8 +848,94 @@ class History {
     fun clear() { undoStack.clear(); redoStack.clear(); sync() }
 }
 
+private val Context.logicLabDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "logic_lab_v3_ds",
+    produceMigrations = { context ->
+        listOf(SharedPreferencesMigration(context, "logic_lab_v3"))
+    }
+)
+
 class Store(private val ctx: Context) {
-    private val sp = ctx.getSharedPreferences("logic_lab_v3", Context.MODE_PRIVATE)
+    private val dataStore = ctx.applicationContext.logicLabDataStore
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val snapshot = ConcurrentHashMap<String, Any>()
+    private val writeChannel = Channel<MutablePreferences.() -> Unit>(Channel.UNLIMITED)
+    private val readyDeferred = CompletableDeferred<Unit>()
+
+    val isReady: Boolean get() = readyDeferred.isCompleted
+
+    suspend fun awaitReady() {
+        readyDeferred.await()
+    }
+
+    init {
+        ioScope.launch {
+            try {
+                val initial = dataStore.data.first()
+                initial.asMap().forEach { (key, value) ->
+                    snapshot.putIfAbsent(key.name, value)
+                }
+            } finally {
+                readyDeferred.complete(Unit)
+            }
+            for (firstOp in writeChannel) {
+                val batch = ArrayList<MutablePreferences.() -> Unit>(4)
+                batch.add(firstOp)
+                while (true) {
+                    val next = writeChannel.tryReceive().getOrNull() ?: break
+                    batch.add(next)
+                }
+                runCatching {
+                    dataStore.edit { prefs ->
+                        batch.forEach { op -> op(prefs) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun dsString(key: String, default: String? = null): String? =
+        snapshot[key] as? String ?: default
+
+    private fun dsInt(key: String, default: Int = 0): Int =
+        (snapshot[key] as? Number)?.toInt() ?: default
+
+    private fun dsBoolean(key: String, default: Boolean = false): Boolean =
+        snapshot[key] as? Boolean ?: default
+
+    private fun putString(key: String, value: String) {
+        snapshot[key] = value
+        val prefKey = stringPreferencesKey(key)
+        writeChannel.trySend { this[prefKey] = value }
+    }
+
+    private fun removeString(key: String) {
+        snapshot.remove(key)
+        val prefKey = stringPreferencesKey(key)
+        writeChannel.trySend { remove(prefKey) }
+    }
+
+    private fun putInt(key: String, value: Int) {
+        snapshot[key] = value
+        val prefKey = intPreferencesKey(key)
+        writeChannel.trySend { this[prefKey] = value }
+    }
+
+    private fun putBoolean(key: String, value: Boolean) {
+        snapshot[key] = value
+        val prefKey = booleanPreferencesKey(key)
+        writeChannel.trySend { this[prefKey] = value }
+    }
+
+    private fun enqueueEdit(block: MutablePreferences.() -> Unit) {
+        writeChannel.trySend(block)
+    }
+
+    private var cachedOrgs: List<OrganizationProfile>? = null
+    private var cachedUsers: List<UserAccount>? = null
+    private var cachedNotifications: List<AppNotification>? = null
+    private var cachedTeams: List<Team>? = null
+    private val orgActivityCache = HashMap<String, List<OrgActivityLog>>()
 
     // --- 1. Multi-User Accounts, Organizations & Owner Permissions ---
     private fun parsePermissions(obj: JSONObject?): UserPermissions {
@@ -797,7 +960,8 @@ class Store(private val ctx: Context) {
     }
 
     fun getOrganizations(): List<OrganizationProfile> {
-        val raw = sp.getString("orgs_json", "[]") ?: "[]"
+        cachedOrgs?.let { return it }
+        val raw = dsString("orgs_json", "[]") ?: "[]"
         val arr = JSONArray(raw)
         return List(arr.length()) { i ->
             val obj = arr.getJSONObject(i)
@@ -809,12 +973,14 @@ class Store(private val ctx: Context) {
                 licenseKey = obj.optString("key", ""),
                 ownerUsername = obj.optString("owner", "")
             )
-        }
+        }.also { cachedOrgs = it }
     }
 
     private fun saveOrganizations(orgs: List<OrganizationProfile>) {
+        val snapshot = orgs.toList()
+        cachedOrgs = snapshot
         val arr = JSONArray()
-        orgs.forEach { org ->
+        snapshot.forEach { org ->
             arr.put(JSONObject().apply {
                 put("id", org.id)
                 put("name", org.name)
@@ -824,7 +990,7 @@ class Store(private val ctx: Context) {
                 put("owner", org.ownerUsername)
             })
         }
-        sp.edit().putString("orgs_json", arr.toString()).apply()
+        putString("orgs_json", arr.toString())
     }
 
     fun organizationById(orgId: String?): OrganizationProfile? {
@@ -836,7 +1002,8 @@ class Store(private val ctx: Context) {
         getUsers().filter { it.organizationId == orgId && it.role == UserRole.USER }
 
     fun getUsers(): List<UserAccount> {
-        val raw = sp.getString("users_json", "[]") ?: "[]"
+        cachedUsers?.let { return it }
+        val raw = dsString("users_json", "[]") ?: "[]"
         val arr = JSONArray(raw)
         return List(arr.length()) { i ->
             val obj = arr.getJSONObject(i)
@@ -858,12 +1025,14 @@ class Store(private val ctx: Context) {
                 avatarPhotoPath = obj.optString("avatarPhoto", "").ifBlank { null },
                 permissions = parsePermissions(obj.optJSONObject("perms"))
             )
-        }
+        }.also { cachedUsers = it }
     }
 
     private fun saveUsers(users: List<UserAccount>) {
+        val snapshot = users.toList()
+        cachedUsers = snapshot
         val arr = JSONArray()
-        users.forEach { user ->
+        snapshot.forEach { user ->
             arr.put(JSONObject().apply {
                 put("u", user.username)
                 put("email", user.email)
@@ -878,7 +1047,7 @@ class Store(private val ctx: Context) {
                 put("perms", serializePermissions(user.permissions))
             })
         }
-        sp.edit().putString("users_json", arr.toString()).apply()
+        putString("users_json", arr.toString())
     }
 
     fun nextDefaultEmpUsername(existingUsers: List<UserAccount> = getUsers()): String {
@@ -1090,21 +1259,48 @@ class Store(private val ctx: Context) {
         if (target.username != cleanNew) {
             val oldPrefix = "u_${target.username}_"
             val newPrefix = "u_${cleanNew}_"
-            val oldNames = (sp.getString("${oldPrefix}names", "") ?: "").split("\n").filter { it.isNotBlank() }
-            val editor = sp.edit()
+            val oldNames = (dsString("${oldPrefix}names", "") ?: "").split("\n").filter { it.isNotBlank() }
+            val projCopies = oldNames.map { proj ->
+                Triple(
+                    proj,
+                    dsString("${oldPrefix}p_$proj", "") ?: "",
+                    if (snapshot.containsKey("${oldPrefix}pub_$proj")) dsBoolean("${oldPrefix}pub_$proj", false) else null
+                )
+            }
+            val shouldUpdateActive = currentUser()?.equals(target.username, ignoreCase = true) == true
             if (oldNames.isNotEmpty()) {
-                editor.putString("${newPrefix}names", oldNames.joinToString("\n"))
-                oldNames.forEach { proj ->
-                    val data = sp.getString("${oldPrefix}p_$proj", "") ?: ""
-                    editor.putString("${newPrefix}p_$proj", data)
-                    editor.remove("${oldPrefix}p_$proj")
+                val joinedNames = oldNames.joinToString("\n")
+                snapshot["${newPrefix}names"] = joinedNames
+                snapshot.remove("${oldPrefix}names")
+                projCopies.forEach { (proj, data, isPub) ->
+                    snapshot["${newPrefix}p_$proj"] = data
+                    snapshot.remove("${oldPrefix}p_$proj")
+                    if (isPub != null) {
+                        snapshot["${newPrefix}pub_$proj"] = isPub
+                        snapshot.remove("${oldPrefix}pub_$proj")
+                    }
                 }
-                editor.remove("${oldPrefix}names")
             }
-            if (currentUser()?.equals(target.username, ignoreCase = true) == true) {
-                editor.putString("active_user", cleanNew)
+            if (shouldUpdateActive) {
+                snapshot["active_user"] = cleanNew
             }
-            editor.apply()
+            enqueueEdit {
+                if (oldNames.isNotEmpty()) {
+                    this[stringPreferencesKey("${newPrefix}names")] = oldNames.joinToString("\n")
+                    remove(stringPreferencesKey("${oldPrefix}names"))
+                    projCopies.forEach { (proj, data, isPub) ->
+                        this[stringPreferencesKey("${newPrefix}p_$proj")] = data
+                        remove(stringPreferencesKey("${oldPrefix}p_$proj"))
+                        if (isPub != null) {
+                            this[booleanPreferencesKey("${newPrefix}pub_$proj")] = isPub
+                            remove(booleanPreferencesKey("${oldPrefix}pub_$proj"))
+                        }
+                    }
+                }
+                if (shouldUpdateActive) {
+                    this[stringPreferencesKey("active_user")] = cleanNew
+                }
+            }
         }
         return true to null
     }
@@ -1132,7 +1328,7 @@ class Store(private val ctx: Context) {
             val expected = if (match.role == UserRole.ORGANIZATION) "Organization" else "User"
             return LoginResult.Error("This account is registered under $expected. Select $expected role.")
         }
-        sp.edit().putString("active_user", match.username).apply()
+        putString("active_user", match.username)
         recordOrgUserActivity(
             actorUsername = match.username,
             title = "Signed In",
@@ -1144,7 +1340,7 @@ class Store(private val ctx: Context) {
 
     fun switchUser(username: String): Boolean {
         val match = getUsers().firstOrNull { it.username.equals(username, ignoreCase = true) } ?: return false
-        sp.edit().putString("active_user", match.username).apply()
+        putString("active_user", match.username)
         recordOrgUserActivity(
             actorUsername = match.username,
             title = "Switched Session",
@@ -1155,10 +1351,10 @@ class Store(private val ctx: Context) {
     }
 
     fun logout() {
-        sp.edit().remove("active_user").apply()
+        removeString("active_user")
     }
 
-    fun currentUser(): String? = sp.getString("active_user", null)
+    fun currentUser(): String? = dsString("active_user", null)
 
     fun currentUserAccount(): UserAccount? {
         val name = currentUser() ?: return null
@@ -1170,28 +1366,28 @@ class Store(private val ctx: Context) {
         return if (acct.role == UserRole.ORGANIZATION) UserPermissions() else acct.permissions
     }
 
-    // --- 2. Storage Mode (In-App SharedPreferences vs External Device Folder) ---
+    // --- 2. Storage Mode (In-App DataStore vs External Device Folder) ---
     fun storageMode(): StorageMode {
-        val raw = sp.getString("storage_mode", StorageMode.APP.name)
+        val raw = dsString("storage_mode", StorageMode.APP.name)
         return runCatching { StorageMode.valueOf(raw ?: StorageMode.APP.name) }.getOrDefault(StorageMode.APP)
     }
 
     fun setStorageMode(mode: StorageMode) {
-        sp.edit().putString("storage_mode", mode.name).apply()
+        putString("storage_mode", mode.name)
     }
 
-    fun externalTreeUri(): String? = sp.getString("external_tree_uri", null)
+    fun externalTreeUri(): String? = dsString("external_tree_uri", null)
 
     fun setExternalTreeUri(uri: Uri?) {
         if (uri == null) {
-            sp.edit().remove("external_tree_uri").apply()
+            removeString("external_tree_uri")
             return
         }
         runCatching {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
             ctx.contentResolver.takePersistableUriPermission(uri, flags)
         }
-        sp.edit().putString("external_tree_uri", uri.toString()).apply()
+        putString("external_tree_uri", uri.toString())
     }
 
     fun externalFolderLabel(): String {
@@ -1235,36 +1431,47 @@ class Store(private val ctx: Context) {
         return result
     }
 
-    private fun spNames(): List<String> =
-        (sp.getString("${prefix()}names", "") ?: "").split("\n").filter { it.isNotBlank() }
+    private fun dsNames(): List<String> =
+        (dsString("${prefix()}names", "") ?: "").split("\n").filter { it.isNotBlank() }
 
-    private fun spRead(name: String): String =
-        sp.getString("${prefix()}p_$name", "") ?: ""
+    private fun dsRead(name: String): String =
+        dsString("${prefix()}p_$name", "") ?: ""
 
-    private fun spSave(name: String, data: String) {
-        val list = spNames().toMutableList()
+    private fun dsSave(name: String, data: String) {
+        val pfx = prefix()
+        val list = dsNames().toMutableList()
         if (name !in list) list.add(0, name)
-        sp.edit()
-            .putString("${prefix()}names", list.joinToString("\n"))
-            .putString("${prefix()}p_$name", data)
-            .apply()
+        val joined = list.joinToString("\n")
+        val namesKey = "${pfx}names"
+        val dataKey = "${pfx}p_$name"
+        snapshot[namesKey] = joined
+        snapshot[dataKey] = data
+        enqueueEdit {
+            this[stringPreferencesKey(namesKey)] = joined
+            this[stringPreferencesKey(dataKey)] = data
+        }
     }
 
-    private fun spDelete(name: String) {
-        val list = spNames().filter { it != name }
-        sp.edit()
-            .putString("${prefix()}names", list.joinToString("\n"))
-            .remove("${prefix()}p_$name")
-            .apply()
+    private fun dsDelete(name: String) {
+        val pfx = prefix()
+        val joined = dsNames().filter { it != name }.joinToString("\n")
+        val namesKey = "${pfx}names"
+        val dataKey = "${pfx}p_$name"
+        snapshot[namesKey] = joined
+        snapshot.remove(dataKey)
+        enqueueEdit {
+            this[stringPreferencesKey(namesKey)] = joined
+            remove(stringPreferencesKey(dataKey))
+        }
     }
 
     fun names(): List<String> {
         if (storageMode() == StorageMode.EXTERNAL && externalTreeUri() != null) {
             val ext = externalEntries().map { it.first }
-            val combined = (ext + spNames()).distinct()
+            val combined = (ext + dsNames()).distinct()
             return combined
         }
-        return spNames()
+        return dsNames()
     }
 
     fun read(name: String): String {
@@ -1277,12 +1484,12 @@ class Store(private val ctx: Context) {
                 if (!text.isNullOrEmpty()) return text
             }
         }
-        return spRead(name)
+        return dsRead(name)
     }
 
     fun save(name: String, data: String) {
         // Always keep in-app copy in sync and write to external folder when External mode is active
-        spSave(name, data)
+        dsSave(name, data)
         if (storageMode() == StorageMode.EXTERNAL && externalTreeUri() != null) {
             val raw = externalTreeUri() ?: return
             val treeUri = runCatching { Uri.parse(raw) }.getOrNull() ?: return
@@ -1301,7 +1508,7 @@ class Store(private val ctx: Context) {
     }
 
     fun delete(name: String) {
-        spDelete(name)
+        dsDelete(name)
         if (storageMode() == StorageMode.EXTERNAL && externalTreeUri() != null) {
             externalEntries().firstOrNull { it.first == name }?.second?.let { uri ->
                 runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, uri) }
@@ -1315,7 +1522,7 @@ class Store(private val ctx: Context) {
     // --- 3. 8-Character Share Key Export / Import (XXXX-XXXX) ---
     fun exportWithKey(data: String): String {
         val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-        val json = JSONObject(sp.getString("shared_circuits_json", "{}") ?: "{}")
+        val json = JSONObject(dsString("shared_circuits_json", "{}") ?: "{}")
         var key: String
         do {
             val raw = buildString {
@@ -1324,7 +1531,7 @@ class Store(private val ctx: Context) {
             key = "${raw.substring(0, 4)}-${raw.substring(4, 8)}"
         } while (json.has(key))
         json.put(key, data)
-        sp.edit().putString("shared_circuits_json", json.toString()).apply()
+        putString("shared_circuits_json", json.toString())
         currentUser()?.let { user ->
             recordOrgUserActivity(user, "Exported Circuit", "Generated share key $key.", NotificationType.INVITE)
         }
@@ -1335,7 +1542,7 @@ class Store(private val ctx: Context) {
         val clean = rawKey.uppercase().filter { it.isLetterOrDigit() }
         if (clean.length != 8) return null
         val formatted = "${clean.substring(0, 4)}-${clean.substring(4, 8)}"
-        val json = JSONObject(sp.getString("shared_circuits_json", "{}") ?: "{}")
+        val json = JSONObject(dsString("shared_circuits_json", "{}") ?: "{}")
         val data = if (json.has(formatted)) json.getString(formatted) else null
         if (data != null) {
             currentUser()?.let { user ->
@@ -1386,21 +1593,21 @@ class Store(private val ctx: Context) {
         )
     }
 
-    fun darkPref(): Int = sp.getInt("${prefix()}dark", -1)
-    fun setDark(v: Boolean) { sp.edit().putInt("${prefix()}dark", if (v) 1 else 0).apply() }
+    fun darkPref(): Int = dsInt("${prefix()}dark", -1)
+    fun setDark(v: Boolean) { putInt("${prefix()}dark", if (v) 1 else 0) }
 
-    fun paletteId(): String = sp.getString("${prefix()}palette_id", "violet") ?: "violet"
-    fun setPaletteId(id: String) { sp.edit().putString("${prefix()}palette_id", id).apply() }
+    fun paletteId(): String = dsString("${prefix()}palette_id", "violet") ?: "violet"
+    fun setPaletteId(id: String) { putString("${prefix()}palette_id", id) }
 
-    fun showGrid(): Boolean = sp.getBoolean("${prefix()}show_grid", true)
-    fun setShowGrid(v: Boolean) { sp.edit().putBoolean("${prefix()}show_grid", v).apply() }
+    fun showGrid(): Boolean = dsBoolean("${prefix()}show_grid", true)
+    fun setShowGrid(v: Boolean) { putBoolean("${prefix()}show_grid", v) }
 
     // --- 5. Project Visibility (Private / Public) ---
     fun isProjectPublic(projectName: String, ownerUsername: String = currentUser() ?: "guest"): Boolean =
-        sp.getBoolean("u_${ownerUsername}_pub_$projectName", false)
+        dsBoolean("u_${ownerUsername}_pub_$projectName", false)
 
     fun setProjectPublic(projectName: String, isPublic: Boolean) {
-        sp.edit().putBoolean("${prefix()}pub_$projectName", isPublic).apply()
+        putBoolean("${prefix()}pub_$projectName", isPublic)
         currentUser()?.let { user ->
             recordOrgUserActivity(
                 actorUsername = user,
@@ -1413,18 +1620,19 @@ class Store(private val ctx: Context) {
 
     fun publicProjectsOf(username: String): List<TeamPublicProject> {
         val userPrefix = "u_${username}_"
-        val userNames = (sp.getString("${userPrefix}names", "") ?: "").split("\n").filter { it.isNotBlank() }
+        val userNames = (dsString("${userPrefix}names", "") ?: "").split("\n").filter { it.isNotBlank() }
         return userNames.mapNotNull { projName ->
-            if (sp.getBoolean("${userPrefix}pub_$projName", false)) {
-                val data = sp.getString("${userPrefix}p_$projName", "") ?: ""
+            if (dsBoolean("${userPrefix}pub_$projName", false)) {
+                val data = dsString("${userPrefix}p_$projName", "") ?: ""
                 if (data.isNotBlank()) TeamPublicProject(username, projName, data) else null
             } else null
         }
     }
 
     // --- 6. In-App Notifications ---
-    private fun allNotifications(): MutableList<AppNotification> {
-        val raw = sp.getString("notifications_json", "[]") ?: "[]"
+    private fun allNotifications(): List<AppNotification> {
+        cachedNotifications?.let { return it }
+        val raw = dsString("notifications_json", "[]") ?: "[]"
         val arr = JSONArray(raw)
         val list = ArrayList<AppNotification>(arr.length())
         for (i in 0 until arr.length()) {
@@ -1443,12 +1651,14 @@ class Store(private val ctx: Context) {
                 )
             )
         }
-        return list
+        return list.also { cachedNotifications = it }
     }
 
     private fun saveNotifications(list: List<AppNotification>) {
+        val trimmed = list.take(80)
+        cachedNotifications = trimmed
         val arr = JSONArray()
-        list.take(80).forEach { n ->
+        trimmed.forEach { n ->
             arr.put(JSONObject().apply {
                 put("id", n.id)
                 put("to", n.recipientUsername)
@@ -1459,12 +1669,12 @@ class Store(private val ctx: Context) {
                 put("read", n.read)
             })
         }
-        sp.edit().putString("notifications_json", arr.toString()).apply()
+        putString("notifications_json", arr.toString())
     }
 
     fun ensureWelcomeNotification() {
-        if (!sp.getBoolean("welcome_notif_seeded", false)) {
-            sp.edit().putBoolean("welcome_notif_seeded", true).apply()
+        if (!dsBoolean("welcome_notif_seeded", false)) {
+            putBoolean("welcome_notif_seeded", true)
             pushNotification(
                 recipientUsername = "*",
                 title = "Logic Lab Update",
@@ -1481,7 +1691,7 @@ class Store(private val ctx: Context) {
         type: NotificationType,
         mirrorToOrgOwner: Boolean = true
     ) {
-        val list = allNotifications()
+        val list = allNotifications().toMutableList()
         val now = System.currentTimeMillis()
         list.add(
             0,
@@ -1539,8 +1749,10 @@ class Store(private val ctx: Context) {
                 timestamp = timestamp
             )
         )
+        val trimmed = existing.take(150)
+        orgActivityCache[orgId] = trimmed
         val arr = JSONArray()
-        existing.take(150).forEach { a ->
+        trimmed.forEach { a ->
             arr.put(JSONObject().apply {
                 put("id", a.id)
                 put("orgId", a.orgId)
@@ -1551,7 +1763,7 @@ class Store(private val ctx: Context) {
                 put("ts", a.timestamp)
             })
         }
-        sp.edit().putString("org_activity_$orgId", arr.toString()).apply()
+        putString("org_activity_$orgId", arr.toString())
     }
 
     fun recordOrgUserActivity(
@@ -1576,7 +1788,8 @@ class Store(private val ctx: Context) {
     }
 
     fun orgActivities(orgId: String): List<OrgActivityLog> {
-        val raw = sp.getString("org_activity_$orgId", "[]") ?: "[]"
+        orgActivityCache[orgId]?.let { return it }
+        val raw = dsString("org_activity_$orgId", "[]") ?: "[]"
         val arr = JSONArray(raw)
         return List(arr.length()) { i ->
             val obj = arr.getJSONObject(i)
@@ -1591,11 +1804,12 @@ class Store(private val ctx: Context) {
                 type = type,
                 timestamp = obj.optLong("ts", System.currentTimeMillis())
             )
-        }
+        }.also { orgActivityCache[orgId] = it }
     }
 
     fun clearOrgActivities(orgId: String) {
-        sp.edit().remove("org_activity_$orgId").apply()
+        orgActivityCache[orgId] = emptyList()
+        removeString("org_activity_$orgId")
     }
 
     fun notificationsForUser(username: String): List<AppNotification> =
@@ -1604,11 +1818,13 @@ class Store(private val ctx: Context) {
         }
 
     fun unreadNotificationCount(username: String): Int =
-        notificationsForUser(username).count { !it.read }
+        allNotifications().count {
+            !it.read && (it.recipientUsername == "*" || it.recipientUsername.equals(username, ignoreCase = true))
+        }
 
     fun markAllNotificationsRead(username: String) {
         val updated = allNotifications().map {
-            if (it.recipientUsername == "*" || it.recipientUsername.equals(username, ignoreCase = true)) {
+            if (!it.read && (it.recipientUsername == "*" || it.recipientUsername.equals(username, ignoreCase = true))) {
                 it.copy(read = true)
             } else it
         }
@@ -1624,7 +1840,8 @@ class Store(private val ctx: Context) {
 
     // --- 7. Teams, Roles, Moderation & Chat ---
     fun getTeams(): List<Team> {
-        val raw = sp.getString("teams_json", "[]") ?: "[]"
+        cachedTeams?.let { return it }
+        val raw = dsString("teams_json", "[]") ?: "[]"
         val arr = JSONArray(raw)
         return List(arr.length()) { i ->
             val obj = arr.getJSONObject(i)
@@ -1668,12 +1885,14 @@ class Store(private val ctx: Context) {
                 memberRoles = memberRoles,
                 bannedUsers = banned
             )
-        }
+        }.also { cachedTeams = it }
     }
 
     private fun saveTeams(teams: List<Team>) {
+        val snapshot = teams.toList()
+        cachedTeams = snapshot
         val arr = JSONArray()
-        teams.forEach { t ->
+        snapshot.forEach { t ->
             arr.put(JSONObject().apply {
                 put("id", t.id)
                 put("name", t.name)
@@ -1695,7 +1914,7 @@ class Store(private val ctx: Context) {
                 put("banned", JSONArray().apply { t.bannedUsers.forEach { put(it) } })
             })
         }
-        sp.edit().putString("teams_json", arr.toString()).apply()
+        putString("teams_json", arr.toString())
     }
 
     fun teamsForUser(username: String): List<Team> =
@@ -2024,7 +2243,7 @@ class Store(private val ctx: Context) {
         team.members.flatMap { member -> publicProjectsOf(member) }
 
     fun teamMessages(teamId: String): List<TeamMessage> {
-        val raw = sp.getString("team_chat_$teamId", "[]") ?: "[]"
+        val raw = dsString("team_chat_$teamId", "[]") ?: "[]"
         val arr = JSONArray(raw)
         return List(arr.length()) { i ->
             val obj = arr.getJSONObject(i)
@@ -2058,7 +2277,7 @@ class Store(private val ctx: Context) {
                 put("ts", m.timestamp)
             })
         }
-        sp.edit().putString("team_chat_$teamId", arr.toString()).apply()
+        putString("team_chat_$teamId", arr.toString())
         val teamName = getTeams().firstOrNull { it.id == teamId }?.name ?: "Team"
         recordOrgUserActivity(
             actorUsername = senderUsername,
@@ -2250,18 +2469,7 @@ fun buildDemo(c: Circuit, key: String) {
             c.wire(bat, 0, ic, 14); c.wire(ic, 7, gnd, 0); c.wire(bat, 1, gnd, 0)
             c.wire(ic, 3, rl, 0); c.wire(rl, 1, led, 0); c.wire(led, 1, gnd, 0)
         }
-        "POWAND" -> {
-            val bat = c.add(Kind.BATTERY, 10f, 190f, "5V")
-            val gnd = c.add(Kind.GND, 100f, 270f)
-            val a = c.add(Kind.SWITCH, 10f, 20f, "A")
-            val b = c.add(Kind.SWITCH, 10f, 100f, "B")
-            val ic = c.add(Kind.AND, 130f, 0f)
-            val rl = c.add(Kind.RESISTOR, 260f, 60f, "R"); rl.value = 330f
-            val led = c.add(Kind.LAMP, 350f, 48f, "Y")
-            c.wire(a, 0, ic, 1); c.wire(b, 0, ic, 2)
-            c.wire(bat, 0, ic, 14); c.wire(ic, 7, gnd, 0); c.wire(bat, 1, gnd, 0)
-            c.wire(ic, 3, rl, 0); c.wire(rl, 1, led, 0); c.wire(led, 1, gnd, 0)
-        }"POWANDSWP2" -> {
+        "POWANDSWP2" -> {
         val bat = c.add(Kind.BATTERY, 10f, 240f, "5V")
         val gnd = c.add(Kind.GND, 150f, 310f)
         val a = c.add(Kind.SPST, 10f, 20f, "A")
@@ -2307,6 +2515,7 @@ fun buildDemo(c: Circuit, key: String) {
 /* ============================================================
  *  Truth table
  * ============================================================ */
+@Immutable
 class TTResult(val error: String?, val heads: List<String>, val nIn: Int, val rows: List<List<String>>, val totalRows: Int = 0)
 fun buildTruthTable(c: Circuit, page: Int = 0, pageSize: Int = 64): TTResult {
     val ins = c.nodes.filter { it.kind.isSource || it.kind == Kind.SPST }

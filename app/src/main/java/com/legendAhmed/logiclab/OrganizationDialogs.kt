@@ -80,6 +80,7 @@ fun SwitchUserDialog(
     onClose: () -> Unit
 ) {
     val accounts = remember { store.getUsers() }
+    val orgsById = remember(accounts) { store.getOrganizations().associateBy { it.id } }
 
     AlertDialog(
         onDismissRequest = onClose,
@@ -107,7 +108,7 @@ fun SwitchUserDialog(
                     ) {
                         items(accounts, key = { it.username }) { acct ->
                             val isActive = acct.username.equals(currentUsername, ignoreCase = true)
-                            val org = store.organizationById(acct.organizationId)
+                            val org = acct.organizationId?.let { orgsById[it] }
                             val subtitle = buildString {
                                 append(if (acct.role == UserRole.ORGANIZATION) "Organization Owner" else acct.customRoleTitle.ifBlank { "User" })
                                 if (org != null) append(" • ${org.name}")
@@ -303,14 +304,13 @@ fun OrganizationOwnerDialog(
                         ) {
                             items(members, key = { it.username }) { m ->
                                 val shape = RoundedCornerShape(14.dp)
-                                val enabledCount = listOf(
-                                    m.permissions.canCreateProject,
-                                    m.permissions.canDeleteProject,
-                                    m.permissions.canEditCircuit,
-                                    m.permissions.canUseFullMode,
-                                    m.permissions.canShareExport,
-                                    m.permissions.canImport
-                                ).count { it }
+                                val p = m.permissions
+                                val enabledCount = (if (p.canCreateProject) 1 else 0) +
+                                    (if (p.canDeleteProject) 1 else 0) +
+                                    (if (p.canEditCircuit) 1 else 0) +
+                                    (if (p.canUseFullMode) 1 else 0) +
+                                    (if (p.canShareExport) 1 else 0) +
+                                    (if (p.canImport) 1 else 0)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()

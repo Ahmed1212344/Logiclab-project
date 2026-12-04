@@ -2,6 +2,7 @@ package com.legendAhmed.logiclab
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -78,6 +79,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -97,6 +99,9 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.delay
 
+private val avatarBitmapCache = LruCache<String, ImageBitmap>(24)
+private val PRESET_AVATAR_ICONS = listOf("🧑‍🎓", "👨‍💻", "👩‍💻", "⚡", "🔌", "🤖", "🧠", "🛰️", "🔧", "🏢", "🦊", "🚀")
+
 /* ============================ User Avatar & Profile Header ============================ */
 @Composable
 fun UserAvatar(
@@ -108,7 +113,9 @@ fun UserAvatar(
 ) {
     val bmp = remember(avatarPhotoPath) {
         avatarPhotoPath?.let { path ->
-            runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+            avatarBitmapCache.get(path) ?: runCatching {
+                BitmapFactory.decodeFile(path)?.asImageBitmap()?.also { avatarBitmapCache.put(path, it) }
+            }.getOrNull()
         }
     }
     val emoji = avatarIcon.ifBlank { if (role == UserRole.ORGANIZATION) "🏢" else "🧑‍🎓" }
@@ -122,7 +129,7 @@ fun UserAvatar(
     ) {
         if (bmp != null) {
             Image(
-                bitmap = bmp.asImageBitmap(),
+                bitmap = bmp,
                 contentDescription = "Profile photo",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
@@ -225,7 +232,6 @@ fun ProfileIconPickerDialog(
     onResetPhoto: () -> Unit,
     onClose: () -> Unit
 ) {
-    val presetIcons = listOf("🧑‍🎓", "👨‍💻", "👩‍💻", "⚡", "🔌", "🤖", "🧠", "🛰️", "🔧", "🏢", "🦊", "🚀")
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
@@ -253,7 +259,7 @@ fun ProfileIconPickerDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    presetIcons.forEach { icon ->
+                    PRESET_AVATAR_ICONS.forEach { icon ->
                         val picked = currentPhotoPath == null && (currentIcon == icon || (currentIcon.isBlank() && icon == if (role == UserRole.ORGANIZATION) "🏢" else "🧑‍🎓"))
                         Box(
                             modifier = Modifier
@@ -497,7 +503,7 @@ fun SettingsDialog(
                     }
                 } else {
                     Text(
-                        "Saved directly inside the app using SharedPreferences.",
+                        "Saved directly inside the app using Jetpack DataStore.",
                         color = pal.sub,
                         fontSize = 11.sp
                     )
@@ -677,7 +683,7 @@ fun TermsDialog(pal: Pal, onClose: () -> Unit) {
             ) {
                 Text("1. Offline Educational Workspace", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Text(
-                    "Logic Lab runs offline on your device. User accounts, organization keys, circuit projects, and share keys are stored locally in SharedPreferences or in the external folder you explicitly select.",
+                    "Logic Lab runs offline on your device. User accounts, organization keys, circuit projects, and share keys are stored locally in Jetpack DataStore or in the external folder you explicitly select.",
                     color = pal.sub, fontSize = 12.sp, lineHeight = 18.sp
                 )
                 Text("2. User & Organization Roles", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
@@ -997,12 +1003,13 @@ fun ExportProjectDialog(
 @Composable
 fun Pill(text: String, selected: Boolean, pal: Pal, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(50)
+    val bgMod = if (selected) Modifier.background(pal.brand) else Modifier.background(pal.card)
     Text(
         text, fontSize = 13.sp, fontWeight = FontWeight.Bold,
         color = if (selected) Color.White else pal.ink,
         modifier = modifier
             .clip(shape)
-            .background(if (selected) pal.brand else Brush.linearGradient(listOf(pal.card, pal.card)))
+            .then(bgMod)
             .border(1.dp, if (selected) Color.Transparent else pal.low, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 8.dp)

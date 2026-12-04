@@ -92,6 +92,10 @@ import com.legendAhmed.logiclab.ui.theme.Danger
 import com.legendAhmed.logiclab.ui.theme.OnlineGreen
 import com.legendAhmed.logiclab.ui.theme.Pal
 
+private val HOME_TABS = listOf("Projects", "Learn", "Teams")
+private val USER_PLANS = listOf("Basic", "Standard", "Premium")
+private val ROLE_OPTIONS = listOf(UserRole.USER to "User", UserRole.ORGANIZATION to "Organization")
+
 private data class DeletedProjectSnapshot(
     val name: String,
     val data: String,
@@ -258,7 +262,7 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("Projects", "Learn", "Teams").forEachIndexed { i, t ->
+                    HOME_TABS.forEachIndexed { i, t ->
                         Text(
                             t,
                             fontSize = 13.sp,
@@ -291,13 +295,17 @@ fun HomeScreen(
                     contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 130.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(names) { n ->
+                    items(names, key = { it }) { n ->
                         val data = remember(n, version, activeUserName, storageMode) { store.read(n) }
                         val isPublic = remember(n, version, activeUserName) { store.isProjectPublic(n, username) }
-                        val lines = data.lines()
-                        val nodeCount = lines.count { it.startsWith("N|") }
-                        val wireCount = lines.count { it.startsWith("W|") }
-                        val modeName = if (lines.any { it == "M|FULL" }) "Full" else "Normal"
+                        val (nodeCount, wireCount, modeName) = remember(data) {
+                            val lines = data.lines()
+                            Triple(
+                                lines.count { it.startsWith("N|") },
+                                lines.count { it.startsWith("W|") },
+                                if (lines.any { it == "M|FULL" }) "Full" else "Normal"
+                            )
+                        }
                         val shape = RoundedCornerShape(20.dp)
                         Row(
                             Modifier
@@ -380,7 +388,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    items(lessons) { l ->
+                    items(lessons, key = { it.key }) { l ->
                         val shape = RoundedCornerShape(20.dp)
                         Column(
                             Modifier
@@ -780,8 +788,6 @@ fun LoginScreen(
     var showTerms by remember { mutableStateOf(false) }
     var showCredits by remember { mutableStateOf(false) }
 
-    val plans = listOf("Basic", "Standard", "Premium")
-
     fun syncRoleListCount(count: Int) {
         val clamped = count.coerceIn(1, 20)
         while (memberRoles.size < clamped) {
@@ -896,10 +902,7 @@ fun LoginScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                listOf(
-                    UserRole.USER to "User",
-                    UserRole.ORGANIZATION to "Organization"
-                ).forEach { (role, label) ->
+                ROLE_OPTIONS.forEach { (role, label) ->
                     val picked = selectedRole == role
                     val cardShape = RoundedCornerShape(14.dp)
                     Row(
@@ -1094,7 +1097,7 @@ fun LoginScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    plans.forEach { plan ->
+                    USER_PLANS.forEach { plan ->
                         val picked = selectedPlan == plan
                         val cardShape = RoundedCornerShape(12.dp)
                         Column(
@@ -1431,7 +1434,7 @@ fun LoginScreen(
                     }
                     Text("Provisioned Employee Accounts:", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     LazyColumn(modifier = Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(members) { m ->
+                        items(members, key = { it.username }) { m ->
                             Text(
                                 "${m.username} (${m.customRoleTitle}) • Pass: ${m.password}",
                                 color = pal.sub,

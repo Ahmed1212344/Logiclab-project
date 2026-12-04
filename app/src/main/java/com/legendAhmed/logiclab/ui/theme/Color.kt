@@ -1,19 +1,15 @@
 package com.legendAhmed.logiclab.ui.theme
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 
-// Default Brand colors (Violet Pulse)
-val Violet = Color(0xFF7C3AED)
-val Blue = Color(0xFF2563EB)
-val Brand = Brush.linearGradient(listOf(Violet, Blue))
-
 // Signals
 val LampOn = Color(0xFFFFC83D)
-val SegOn = Color(0xFF8B5CF6)
 val Danger = Color(0xFFEF4444)
 val OnlineGreen = Color(0xFF10B981)
 
+@Immutable
 enum class AppPalette(
     val id: String,
     val displayName: String,
@@ -93,10 +89,12 @@ enum class AppPalette(
 }
 
 /** Light / Dark palette used by every screen and by the canvas. */
+@Immutable
 class Pal(val dark: Boolean, val palette: AppPalette = AppPalette.VIOLET) {
     val primary: Color = palette.primary
     val secondary: Color = palette.secondary
-    val brand: Brush = Brush.linearGradient(listOf(primary, secondary))
+    val wireGradientColors: List<Color> = listOf(primary, secondary)
+    val brand: Brush = Brush.linearGradient(wireGradientColors)
     val segOn: Color = primary
 
     val bg: Color = if (dark) palette.darkBg else palette.lightBg

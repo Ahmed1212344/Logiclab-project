@@ -28,6 +28,23 @@ import kotlin.math.max
  * This Helper Function for draw
  **/
 
+private val WIRE_STROKE = Stroke(width = 3.2f, cap = StrokeCap.Round)
+private val WIRE_DASHED_STROKE = Stroke(
+    width = 3.2f,
+    cap = StrokeCap.Round,
+    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f))
+)
+private val STROKE_NOTCH = Stroke(1.4f)
+private val STROKE_BADGE = Stroke(1.2f)
+private val STROKE_NC = Stroke(1.4f)
+private val STROKE_OUT_PIN = Stroke(1.6f)
+private val CORNER_12 = CornerRadius(12f)
+private val CORNER_10 = CornerRadius(10f)
+private val CORNER_8 = CornerRadius(8f)
+private val CORNER_6 = CornerRadius(6f)
+private val CORNER_3 = CornerRadius(3f)
+private val scratchPath = Path()
+
 internal fun bez(a: Offset, da: Pair<Int, Int>, b: Offset, db: Pair<Int, Int>): List<Offset> {
     val dist = max(40f, max(abs(b.x - a.x), abs(b.y - a.y)) / 2f)
     return listOf(
@@ -51,16 +68,18 @@ internal fun DrawScope.drawWire(
     a: Offset, da: Pair<Int, Int>, b: Offset, db: Pair<Int, Int>,
     on: Boolean, pal: Pal, dashed: Boolean = false
 ) {
-    val c = bez(a, da, b, db)
-    val path = Path().apply {
-        moveTo(c[0].x, c[0].y)
-        cubicTo(c[1].x, c[1].y, c[2].x, c[2].y, c[3].x, c[3].y)
+    val dist = max(40f, max(abs(b.x - a.x), abs(b.y - a.y)) / 2f)
+    val c1x = a.x + da.first * dist
+    val c1y = a.y + da.second * dist
+    val c2x = b.x + db.first * dist
+    val c2y = b.y + db.second * dist
+    val path = scratchPath.apply {
+        reset()
+        moveTo(a.x, a.y)
+        cubicTo(c1x, c1y, c2x, c2y, b.x, b.y)
     }
-    val style = Stroke(
-        width = 3.2f, cap = StrokeCap.Round,
-        pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) else null
-    )
-    if (on) drawPath(path, Brush.linearGradient(listOf(pal.primary, pal.secondary), start = a, end = b + Offset(0.5f, 0f)), style = style)
+    val style = if (dashed) WIRE_DASHED_STROKE else WIRE_STROKE
+    if (on) drawPath(path, Brush.linearGradient(pal.wireGradientColors, start = a, end = b + Offset(0.5f, 0f)), style = style)
     else drawPath(path, if (dashed) pal.primary else pal.low, style = style)
 }
 
@@ -99,16 +118,15 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
     val center = Offset(ox + w / 2f, oy + h / 2f)
     val border = if (selected) pal.primary else pal.ink.copy(alpha = 0.7f)
     val bw = if (selected) 3f else 1.6f
-    val corner = CornerRadius(12f)
     val full = c.mode1 == Mode.FULL
 
     withTransform({ rotate(n.rot * 90f, pivot = center) }) {
         when {
             k.isIC -> {
-                drawRoundRect(pal.card, tl, Size(w, h), CornerRadius(8f))
-                drawRoundRect(border, tl, Size(w, h), CornerRadius(8f), style = Stroke(bw))
+                drawRoundRect(pal.card, tl, Size(w, h), CORNER_8)
+                drawRoundRect(border, tl, Size(w, h), CORNER_8, style = Stroke(bw))
                 drawArc(pal.bg, 0f, 180f, true, Offset(ox + w / 2f - 6f, oy - 6f), Size(12f, 12f))
-                drawArc(border, 0f, 180f, false, Offset(ox + w / 2f - 6f, oy - 6f), Size(12f, 12f), style = Stroke(1.4f))
+                drawArc(border, 0f, 180f, false, Offset(ox + w / 2f - 6f, oy - 6f), Size(12f, 12f), style = STROKE_NOTCH)
                 drawLabel(tm, k.label, Offset(center.x, center.y - 8f), 14f, pal.ink)
                 drawLabel(tm, k.chip, Offset(center.x, center.y + 8f), 9f, pal.sub, bold = false)
                 for (i in 0 until 14) {
@@ -144,14 +162,15 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                 if (n.burnt) {
                     val wx = ox + w - 4f
                     val wy = oy + 4f
-                    val tri = Path().apply {
+                    val tri = scratchPath.apply {
+                        reset()
                         moveTo(wx, wy - 9f)
                         lineTo(wx - 8f, wy + 6f)
                         lineTo(wx + 8f, wy + 6f)
                         close()
                     }
                     drawPath(tri, Danger)
-                    drawPath(tri, Color.White, style = Stroke(1.2f))
+                    drawPath(tri, Color.White, style = STROKE_BADGE)
                     drawLabel(tm, "!", Offset(wx, wy + 0.5f), 9f, Color.White)
                 }
 
@@ -161,8 +180,8 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                 }
             }
             k == Kind.HEX -> {
-                drawRoundRect(pal.card, tl, Size(w, h), corner)
-                drawRoundRect(border, tl, Size(w, h), corner, style = Stroke(bw))
+                drawRoundRect(pal.card, tl, Size(w, h), CORNER_12)
+                drawRoundRect(border, tl, Size(w, h), CORNER_12, style = Stroke(bw))
                 val mask = SEGMENTS[n.hexVal and 15]
                 val l = ox + 16f
                 val t = oy + 10f
@@ -170,7 +189,7 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                 val sh = 64f
                 val th = 6f
                 fun seg(bit: Int, x: Float, y: Float, ww: Float, hh: Float) =
-                    drawRoundRect(if (mask and bit != 0) pal.segOn else pal.grid, Offset(x, y), Size(ww, hh), CornerRadius(3f))
+                    drawRoundRect(if (mask and bit != 0) pal.segOn else pal.grid, Offset(x, y), Size(ww, hh), CORNER_3)
                 seg(1, l + 4f, t, sw - 8f, th)
                 seg(2, l + sw - th, t + 4f, th, sh / 2f - 6f)
                 seg(4, l + sw - th, t + sh / 2f + 2f, th, sh / 2f - 6f)
@@ -180,8 +199,8 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                 seg(64, l + 4f, t + sh / 2f - th / 2f, sw - 8f, th)
             }
             k.isSource -> {
-                if (n.on) drawRoundRect(pal.brand, tl, Size(w, h), corner) else drawRoundRect(pal.card, tl, Size(w, h), corner)
-                drawRoundRect(border, tl, Size(w, h), corner, style = Stroke(bw))
+                if (n.on) drawRoundRect(pal.brand, tl, Size(w, h), CORNER_12) else drawRoundRect(pal.card, tl, Size(w, h), CORNER_12)
+                drawRoundRect(border, tl, Size(w, h), CORNER_12, style = Stroke(bw))
                 val fg = if (n.on) Color.White else pal.ink
                 drawLabel(tm, if (n.on) "1" else "0", Offset(center.x, center.y - 5f), 22f, fg)
                 val tag = when (k) {
@@ -192,11 +211,11 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                 drawLabel(tm, tag, Offset(center.x, oy + h - 9f), 9f, fg.copy(alpha = 0.75f))
             }
             k == Kind.BATTERY -> {
-                drawRoundRect(pal.card, tl, Size(w, h), corner)
-                drawRoundRect(border, tl, Size(w, h), corner, style = Stroke(bw))
+                drawRoundRect(pal.card, tl, Size(w, h), CORNER_12)
+                drawRoundRect(border, tl, Size(w, h), CORNER_12, style = Stroke(bw))
                 drawLabel(tm, formatValue(n.value) + "V", center, 14f, pal.ink)
                 drawLabel(tm, "+", Offset(ox + w - 7f, oy + 10f), 10f, pal.sub, 1)
-                drawLabel(tm, "-", Offset(ox + 7f, oy+ 10f), 10f, pal.sub, -1)
+                drawLabel(tm, "-", Offset(ox + 7f, oy + 10f), 10f, pal.sub, -1)
             }
             k == Kind.GND -> {
                 val cx = ox + w / 2f
@@ -207,15 +226,16 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                 drawLine(ink, Offset(cx - 4f, oy + 30f), Offset(cx + 4f, oy + 30f), 2.4f)
             }
             k == Kind.RESISTOR -> {
-                drawRoundRect(pal.card, tl, Size(w, h), CornerRadius(6f))
-                drawRoundRect(border, tl, Size(w, h), CornerRadius(6f), style = Stroke(bw))
+                drawRoundRect(pal.card, tl, Size(w, h), CORNER_6)
+                drawRoundRect(border, tl, Size(w, h), CORNER_6, style = Stroke(bw))
                 drawLabel(tm, formatValue(n.value) + "Ω", center, 12f, pal.ink)
             }
             k == Kind.DIODE -> {
                 val cy = center.y
                 val ink = pal.ink
                 drawLine(ink, Offset(ox, cy), Offset(ox + 22f, cy), 2.4f)
-                val tri = Path().apply {
+                val tri = scratchPath.apply {
+                    reset()
                     moveTo(ox + 22f, cy - 11f); lineTo(ox + 22f, cy + 11f); lineTo(ox + 48f, cy); close()
                 }
                 drawPath(tri, if (n.j1) pal.primary else pal.card)
@@ -224,13 +244,13 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
                 drawLine(ink, Offset(ox + 48f, cy), Offset(ox + w, cy), 2.4f)
             }
             k == Kind.SPST -> {
-                if (n.on) drawRoundRect(pal.brand, tl, Size(w, h), CornerRadius(10f)) else drawRoundRect(pal.card, tl, Size(w, h), CornerRadius(10f))
-                drawRoundRect(border, tl, Size(w, h), CornerRadius(10f), style = Stroke(bw))
+                if (n.on) drawRoundRect(pal.brand, tl, Size(w, h), CORNER_10) else drawRoundRect(pal.card, tl, Size(w, h), CORNER_10)
+                drawRoundRect(border, tl, Size(w, h), CORNER_10, style = Stroke(bw))
                 drawLabel(tm, if (n.on) "ON" else "OFF", center, 13f, if (n.on) Color.White else pal.ink)
             }
             else -> { // NPN / PNP
-                drawRoundRect(pal.card, tl, Size(w, h), corner)
-                drawRoundRect(border, tl, Size(w, h), corner, style = Stroke(bw))
+                drawRoundRect(pal.card, tl, Size(w, h), CORNER_12)
+                drawRoundRect(border, tl, Size(w, h), CORNER_12, style = Stroke(bw))
                 drawLabel(tm, k.label, center, 13f, pal.ink)
                 drawLabel(tm, "B", Offset(ox + 7f, oy + h / 2f), 9f, pal.sub, -1)
                 drawLabel(tm, "C", Offset(ox + w - 7f, oy + 10f), 9f, pal.sub, 1)
@@ -250,12 +270,12 @@ internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal,
         val power = k.isIC && (i == 6 || i == 13)
         if (k.isIC && !power && role == Role.NC) {
             drawCircle(pal.card, 5.5f, p)
-            drawCircle(pal.low, 4f, p, style = Stroke(1.4f))
+            drawCircle(pal.low, 4f, p, style = STROKE_NC)
             continue
         }
         drawCircle(pal.card, 5.5f, p)
         drawCircle(if (n.hi[i]) pal.secondary else pal.low, 4f, p)
-        if (k.isIC && !power && role == Role.OUT) drawCircle(pal.primary, 6.8f, p, style = Stroke(1.6f))
+        if (k.isIC && !power && role == Role.OUT) drawCircle(pal.primary, 6.8f, p, style = STROKE_OUT_PIN)
     }
 
     if (n.label.isNotBlank()) {
