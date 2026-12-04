@@ -1,8 +1,28 @@
 # ⚡ Logic Lab — Interactive Digital & Analog Circuit Simulator
+> **Logic Lab is A native, offline-first Android application built with Kotlin and Jetpack Compose that allows students and electronics enthusiasts to design, simulate, and test digital logic circuits and basic analog electronics directly on their mobile devices.**
 
-**Logic Lab** is a native, offline-first Android application built with **Kotlin** and **Jetpack Compose** that allows students and electronics enthusiasts to design, simulate, and test digital logic circuits and basic analog electronics directly on their mobile devices.
+![Android](https://img.shields.io/badge/Platform-Android-3DDC84?style=for-the-badge&logo=android&logoColor=white)
+![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
+![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)
+![Offline First](https://img.shields.io/badge/Storage-Local%20SharedPreferences-FFCA28?style=for-the-badge&logo=android&logoColor=black)
 
-**Note** The app is still in development So you May receive bugs or errors
+> **Note:** The app is actively evolving, so you may encounter minor bugs or experimental features.
+
+
+
+---
+
+## 📌 Project Overview
+
+**Logic Lab** bridges the gap between theoretical Boolean algebra and practical breadboard electronics on mobile devices. Instead of relying on desktop-only simulators, students can wire real 14-pin 74xx integrated circuits, test sequential feedback loops, inspect live truth tables, and verify analog voltage/current behavior anywhere—completely offline.
+
+### 🎯 Problems Solved
+- **For Digital Logic Students:** Instant visual feedback on combinational and sequential circuits (`AND`, `OR`, `XOR`, `NAND`, `NOR`, `Half/Full Adders`, `SR Latches`) with automatic truth table verification.
+- **For Electronics Learners:** Realistic nodal analysis in **Full Mode** requiring proper `VCC`/`GND` IC power connections, current-limiting resistors, and pull-down resistors for 2-pin switches.
+- **For Multi-User / Shared Devices:** Local multi-account authentication so each student maintains their own isolated workspace and saved projects without needing an external server or internet connection.
+
+---
+
 
 ## 📱 Features
 
@@ -25,6 +45,8 @@
 ### 2. Interactive Infinite Canvas & Multi-Touch Gestures
 
 * **Two-Finger Pinch-to-Zoom & Pan:** Smooth centroid-based zooming (`25%` to `400%`) and panning across the workspace, plus one-finger canvas panning on empty space and a **Fit-to-Screen** button.
+ 
+* **90° Component Rotation:** Select any component in **Move** mode and tap **Rotate ↻** to rotate it in 90-degree increments while keeping its center aligned and updating pin coordinates and wire tangents automatically.
 
 * **Four Dedicated Workspace Tools:**
 
@@ -44,13 +66,32 @@
 
 * **Undo / Redo History:** 60-step state snapshot history (`History`) for fearless experimentation.
 
-* **Offline Local Persistence:** Saves and loads projects locally in application via `SharedPreferences` using a lightweight custom serialization format.
+* **Offline Local Persistence:** Saves and loads projects locally in application via `SharedPreferences` using a lightweight pipe-delimited serialization format (`M|`, `N|`, `W|`).
 
 * **Adaptive Light & Dark Themes:** Automatically syncs with the Android system theme while also providing an instant in-app Light/Dark mode toggle without losing editor state.
+  
+  ---
+  
+## 📱 App Screenshots
+
+> *(Add your captured screenshots to `docs/screenshots/` to display them in the gallery below)*
+
+### 1. Authentication, Home, & Settings (Light & Dark Mode)
+| Login & Register | Home (Light Mode) | Home (Dark Mode) | Settings & Appearance |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/01_login.jpg" width="200" alt="Login Screen" /> | <img src="docs/screenshots/02_home_light.jpg" width="200" alt="Home Light" /> | <img src="docs/screenshots/03_home_dark.jpg" width="200" alt="Home Dark" /> | <img src="docs/screenshots/04_settings.jpg" width="200" alt="Settings Dialog" /> |
+
+### 2. Circuit Editor, Rotation, Truth Table, & Full Analog Mode
+| Digital Logic Editor | Component Rotation | Paginated Truth Table | Full Analog Mode & Warning |
+| :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/05_editor_digital.jpg" width="200" alt="Digital Editor" /> | <img src="docs/screenshots/06_rotation.jpg" width="200" alt="Component Rotation" /> | <img src="docs/screenshots/07_truth_table.jpg" width="200" alt="Truth Table" /> | <img src="docs/screenshots/08_full_analog.jpg" width="200" alt="Full Analog Mode" /> |
+
+---
 
 ## For Developers Section
 
 ## 🏗️ Project Architecture
+
 
 ```
 app/logiclab

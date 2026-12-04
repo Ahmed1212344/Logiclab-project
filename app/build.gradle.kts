@@ -5,9 +5,8 @@ plugins {
 
 android {
     namespace = "com.legendAhmed.logiclab"
-    compileSdk {
-        version = release(37)
-    }
+    compileSdk { version = release(37) { minorApiLevel = 1 } }
+
 
     defaultConfig {
         applicationId = "com.legendAhmed.logiclab"
@@ -46,6 +45,7 @@ android {
 
 dependencies {
     implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.compose.foundation)
     implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.compose.material.icons.extented)
     implementation(libs.androidx.activity.compose)

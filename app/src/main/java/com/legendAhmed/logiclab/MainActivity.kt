@@ -41,7 +41,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 // RunTime & UI Imports
@@ -92,10 +96,24 @@ class MainActivity : ComponentActivity() {
 /**
  * This Tha Main Function That Make Program Work
  **/
+
 @Composable
 fun App(store: Store) {
     val sysDark = isSystemInDarkTheme()
     var themePref by remember { mutableStateOf(store.darkPref()) }
+    var activeUser by remember { mutableStateOf(store.currentUser()) }
+    var showGrid by remember { mutableStateOf(store.showGrid()) }
+
+    fun seedDemosIfEmpty() {
+        if (store.names().isEmpty()) {
+            listOf("SR latch" to "SR", "Full adder" to "FULLADD", "Half adder" to "HALF").forEach { (n, k) ->
+                val c = Circuit()
+                buildDemo(c, k)
+                store.save(n, c.serialize())
+            }
+        }
+    }
+
 
     // If the user toggles Dark Mode from the phone's system settings while the app is open,
     // reset the manual override so the app immediately follows the phone's new theme.
@@ -134,8 +152,43 @@ fun App(store: Store) {
 
     LogicLabTheme(dark = dark) {
         Box(Modifier.fillMaxSize().background(pal.bg)) {
-            if (app.screen == "home") HomeScreen(app, circuit, history, store, pal, toggleTheme)
-            else EditorScreen(app, circuit, history, store, pal, toggleTheme)
+            if (activeUser == null) {
+                LoginScreen(store = store, pal = pal, showGrid = showGrid, onTheme = toggleTheme, onToggleGrid = { showGrid = it; store.setShowGrid(it) },
+                    onAuthenticated = {
+                        seedDemosIfEmpty()
+                        app.screen = "home"
+                        activeUser = store.currentUser()
+                    }
+                )
+            } else if (app.screen == "home") {
+                HomeScreen(
+                    app = app,
+                    circuit = circuit,
+                    history = history,
+                    store = store,
+                    pal = pal,
+                    showGrid = showGrid,
+                    onTheme = toggleTheme,
+                    onToggleGrid = { showGrid = it; store.setShowGrid(it) },
+                    onLogout = { activeUser = null }
+                )
+            } else {
+                EditorScreen(
+                    app = app,
+                    circuit = circuit,
+                    history = history,
+                    store = store,
+                    pal = pal,
+                    showGrid = showGrid,
+                    onTheme = toggleTheme,
+                    onToggleGrid = { showGrid = it; store.setShowGrid(it) },
+                    onLogout = {
+                        if (app.name.isNotBlank()) store.save(app.name, circuit.serialize())
+                        store.logout()
+                        activeUser = null
+                    }
+                )
+            }
         }
     }
 }
@@ -218,11 +271,12 @@ fun NewProjectScreen(pal: Pal, onBack: () -> Unit, onPick: (String?, Mode) -> Un
  * Editor-screen That Allow to Build Your Ideas
  **/
 @Composable
-fun EditorScreen(app: AppState, circuit: Circuit, history: History, store: Store, pal: Pal, onTheme: () -> Unit) {
+fun EditorScreen(app: AppState, circuit: Circuit, history: History, store: Store, pal: Pal, onTheme: () -> Unit,showGrid: Boolean,onToggleGrid: (Boolean) -> Unit,onLogout: () -> Unit) {
     val ctx = LocalContext.current
     val d = LocalDensity.current.density
     val tm = rememberTextMeasurer()
     var tablePage by remember { mutableStateOf(0) }
+    var showSettings by remember { mutableStateOf(false) }
 
     var tool by remember { mutableStateOf("move") }        // move | pan | erase | label
     var running by remember { mutableStateOf(true) }
@@ -372,6 +426,20 @@ fun EditorScreen(app: AppState, circuit: Circuit, history: History, store: Store
                 modifier = Modifier.clip(RoundedCornerShape(50)).clickable { saveNow() }.padding(horizontal = 10.dp, vertical = 8.dp)
             )
             RoundGlyph(if (pal.dark) "☀" else "☾") { onTheme() }
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .clickable { showSettings = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = "Settings",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
 
         // tools
@@ -526,7 +594,7 @@ fun EditorScreen(app: AppState, circuit: Circuit, history: History, store: Store
                 val redrawOnSimulation = circuit.tick
                 val s = zoom * density
                 val step = 24f * s
-                if (step > 9f) {
+                if (showGrid && step > 9f) {
                     var gx = ((pan.x % step) + step) % step
                     while (gx < size.width) {
                         var gy = ((pan.y % step) + step) % step
@@ -615,6 +683,22 @@ fun EditorScreen(app: AppState, circuit: Circuit, history: History, store: Store
                 table = buildTruthTable(circuit, page = newPage, pageSize = 64)
             },
             onClose = { table = null }
+        )
+    }
+    if (showSettings) {
+        SettingsDialog(
+            username = store.currentUser() ?: "User",
+            dark = pal.dark,
+            showGrid = showGrid,
+            pal = pal,
+            onToggleDark = { onTheme() },
+            onToggleGrid = onToggleGrid,
+            onLogout = {
+                showSettings = false
+                autosave()
+                onLogout()
+            },
+            onClose = { showSettings = false }
         )
     }
 }

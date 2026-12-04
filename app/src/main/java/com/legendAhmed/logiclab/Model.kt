@@ -8,10 +8,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import kotlin.math.abs
 import kotlin.math.max
+import org.json.JSONArray
+import org.json.JSONObject
+
+
 
 /* ============================================================
  *  Types
  * ============================================================ */
+
+data class UserAccount(val username: String, val password: String, val plan: String = "Basic", val age: Int = 18)
 
 /** NORMAL: gates, inputs, outputs only (VCC / GND pins disabled).
  *  FULL: adds Battery, GND, resistors, diodes, transistors; ICs must be powered. */
@@ -635,21 +641,79 @@ class History {
 
 class Store(ctx: Context) {
     private val sp = ctx.getSharedPreferences("logic_lab_v3", Context.MODE_PRIVATE)
-    fun names(): List<String> = (sp.getString("names", "") ?: "").split("\n").filter { it.isNotBlank() }
-    fun read(name: String): String = sp.getString("p_$name", "") ?: ""
+
+    // --- 1. Multi-User Accounts (Stored locally in SharedPreferences) ---
+    fun getUsers(): List<UserAccount> {
+        val raw = sp.getString("users_json", "[]") ?: "[]"
+        val arr = JSONArray(raw)
+        return List(arr.length()) { i ->
+            val obj = arr.getJSONObject(i)
+            UserAccount(username = obj.getString("u"), password = obj.getString("p"), plan = obj.optString("plan", "Basic"), age = obj.optInt("age", 18))
+        }
+    }
+
+    fun registerUser(username: String, password: String, plan: String = "Basic", age: Int = 18): Boolean {
+        val clean = username.trim()
+        if (clean.isBlank() || password.isBlank()) return false
+        if (getUsers().any { it.username.equals(clean, ignoreCase = true) }) return false
+
+        val arr = JSONArray(sp.getString("users_json", "[]") ?: "[]")
+        arr.put(JSONObject().apply {
+            put("u", clean)
+            put("p", password)
+            put("plan", plan)
+            put("age", age)
+        })
+        sp.edit().putString("users_json", arr.toString()).apply()
+        return true
+    }
+
+    fun login(username: String, password: String): Boolean {
+        val match = getUsers().firstOrNull {
+            it.username.equals(username.trim(), ignoreCase = true) && it.password == password
+        } ?: return false
+        sp.edit().putString("active_user", match.username).apply()
+        return true
+    }
+
+    fun logout() {
+        sp.edit().remove("active_user").apply()
+    }
+
+    fun currentUser(): String? = sp.getString("active_user", null)
+
+    // --- 2. Per-User Projects (Isolated by active username) ---
+    private fun prefix(): String = "u_${currentUser() ?: "guest"}_"
+
+    fun names(): List<String> =
+        (sp.getString("${prefix()}names", "") ?: "").split("\n").filter { it.isNotBlank() }
+
+    fun read(name: String): String =
+        sp.getString("${prefix()}p_$name", "") ?: ""
+
     fun save(name: String, data: String) {
         val list = names().toMutableList()
         if (name !in list) list.add(0, name)
-        sp.edit().putString("names", list.joinToString("\n")).putString("p_$name", data).apply()
+        sp.edit()
+            .putString("${prefix()}names", list.joinToString("\n"))
+            .putString("${prefix()}p_$name", data)
+            .apply()
     }
 
     fun delete(name: String) {
         val list = names().filter { it != name }
-        sp.edit().putString("names", list.joinToString("\n")).remove("p_$name").apply()
+        sp.edit()
+            .putString("${prefix()}names", list.joinToString("\n"))
+            .remove("${prefix()}p_$name")
+            .apply()
     }
 
+    // --- 3. Settings & Appearance ---
     fun darkPref(): Int = sp.getInt("dark", -1)
     fun setDark(v: Boolean) { sp.edit().putInt("dark", if (v) 1 else 0).apply() }
+
+    fun showGrid(): Boolean = sp.getBoolean("show_grid", true)
+    fun setShowGrid(v: Boolean) { sp.edit().putBoolean("show_grid", v).apply() }
 }
 
 class AppState {

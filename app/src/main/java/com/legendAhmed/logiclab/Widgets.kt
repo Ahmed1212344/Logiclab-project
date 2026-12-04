@@ -1,17 +1,23 @@
 package com.legendAhmed.logiclab
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -28,11 +34,69 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.legendAhmed.logiclab.ui.theme.Brand
+import com.legendAhmed.logiclab.ui.theme.Danger
 import com.legendAhmed.logiclab.ui.theme.Pal
 import com.legendAhmed.logiclab.ui.theme.Violet
 
 
 /* ============================ Small widgets ============================ */
+@Composable
+fun SettingsDialog(username: String, dark: Boolean, showGrid: Boolean, pal: Pal, onToggleDark: (Boolean) -> Unit, onToggleGrid: (Boolean) -> Unit, onLogout: () -> Unit, onClose: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        containerColor = pal.card,
+        title = {
+            Column {
+                Text("Settings", color = pal.ink, fontWeight = FontWeight.Bold)
+                Text("Logged in as $username", color = pal.sub, fontSize = 12.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // Appearance 1: Light / Dark Mode
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Dark Mode", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("Switch between Light and Dark theme", color = pal.sub, fontSize = 11.sp)
+                    }
+                    Switch(checked = dark, onCheckedChange = onToggleDark)
+                }
+
+                // Appearance 2: Canvas Grid Dots
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Canvas Grid", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text("Show alignment grid dots in editor", color = pal.sub, fontSize = 11.sp)
+                    }
+                    Switch(checked = showGrid, onCheckedChange = onToggleGrid)
+                }
+
+                HorizontalDivider(color = pal.grid)
+
+                // Log Out
+                OutlinedButton(
+                    onClick = onLogout,
+                    border = BorderStroke(1.dp, Danger),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Log Out", color = Danger, fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onClose) { Text("Done", color = Violet) }
+        }
+    )
+}
 /**
  * This Helper Function For Design
  **/
