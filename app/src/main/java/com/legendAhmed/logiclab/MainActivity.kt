@@ -1,6 +1,8 @@
 package com.legendAhmed.logiclab
 
+import android.Manifest
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -41,13 +43,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -56,10 +60,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,26 +82,28 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.legendAhmed.logiclab.ui.theme.AppPalette
 import com.legendAhmed.logiclab.ui.theme.LogicLabTheme
 import com.legendAhmed.logiclab.ui.theme.Pal
+import com.legendAhmed.logiclab.ui.theme.TechMonoFont
 import kotlinx.coroutines.delay
 import kotlin.math.max
 
-private val EDITOR_TOOLS = listOf("move" to "Move", "pan" to "Pan", "erase" to "Erase", "label" to "Label")
 private val NORMAL_PALETTE_GROUPS = listOf("Gates", "Inputs", "Outputs")
 private val FULL_PALETTE_GROUPS = listOf("Gates", "Inputs", "Outputs", "Power", "Parts")
 
@@ -112,7 +120,11 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun App(store: Store) {
     val ctx = LocalContext.current
+    val config = LocalConfiguration.current
     val sysDark = isSystemInDarkTheme()
+    val systemIsArabic = config.locales[0]?.language?.equals("ar", ignoreCase = true) == true
+    val sysFontWeightAdj = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) config.fontWeightAdjustment else 0
+
     var storeReady by remember(store) { mutableStateOf(store.isReady) }
     var themePref by remember(store) { mutableStateOf(if (storeReady) store.darkPref() else -1) }
     var selectedPalette by remember(store) {
@@ -123,8 +135,24 @@ fun App(store: Store) {
         mutableStateOf(if (storeReady) store.externalFolderLabel() else "Not selected")
     }
     var activeUser by remember(store) { mutableStateOf(if (storeReady) store.currentUser() else null) }
+    var isGuest by remember(store) { mutableStateOf(false) }
     var showSplash by remember(store) { mutableStateOf(activeUser == null) }
+    var openNewChooserOnHome by remember { mutableStateOf(false) }
     var showGrid by remember(store) { mutableStateOf(if (storeReady) store.showGrid() else true) }
+    var followSystem by remember(store) { mutableStateOf(if (storeReady) store.followSystemPref() else false) }
+    var selectedLanguage by remember(store) {
+        mutableStateOf(if (storeReady) AppLanguage.fromCode(store.languagePref()) else AppLanguage.EN)
+    }
+    var permTick by remember { mutableStateOf(0) }
+    var notifPermGranted by remember(store) { mutableStateOf(store.hasNotificationPermission()) }
+    var cameraPermGranted by remember(store) { mutableStateOf(store.hasCameraPermission()) }
+    var micPermGranted by remember(store) { mutableStateOf(store.hasMicrophonePermission()) }
+    var skipFileRec by remember(store) { mutableStateOf(store.isPermRecSkipped(SecurityRecommendation.FILE_ACCESS)) }
+    var skipNotifRec by remember(store) { mutableStateOf(store.isPermRecSkipped(SecurityRecommendation.NOTIFICATIONS)) }
+    var skipCameraRec by remember(store) { mutableStateOf(store.isPermRecSkipped(SecurityRecommendation.CAMERA)) }
+    var skipMicRec by remember(store) { mutableStateOf(store.isPermRecSkipped(SecurityRecommendation.MICROPHONE)) }
+    var showGlobalFileSecurity by remember { mutableStateOf(false) }
+    var pendingAfterFileAuth by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     fun seedDemosIfEmpty() {
         if (store.names().isEmpty()) {
@@ -148,8 +176,58 @@ fun App(store: Store) {
         activeUser = store.currentUser()
         showSplash = activeUser == null
         showGrid = store.showGrid()
+        followSystem = store.followSystemPref()
+        selectedLanguage = AppLanguage.fromCode(store.languagePref())
+        notifPermGranted = store.hasNotificationPermission()
+        cameraPermGranted = store.hasCameraPermission()
+        micPermGranted = store.hasMicrophonePermission()
+        skipFileRec = store.isPermRecSkipped(SecurityRecommendation.FILE_ACCESS)
+        skipNotifRec = store.isPermRecSkipped(SecurityRecommendation.NOTIFICATIONS)
+        skipCameraRec = store.isPermRecSkipped(SecurityRecommendation.CAMERA)
+        skipMicRec = store.isPermRecSkipped(SecurityRecommendation.MICROPHONE)
+        permTick++
         storeReady = true
     }
+
+    fun reloadAccountAppearance() {
+        themePref = store.darkPref()
+        selectedPalette = AppPalette.fromId(store.paletteId())
+        showGrid = store.showGrid()
+        followSystem = store.followSystemPref()
+        selectedLanguage = AppLanguage.fromCode(store.languagePref())
+        notifPermGranted = store.hasNotificationPermission()
+        cameraPermGranted = store.hasCameraPermission()
+        micPermGranted = store.hasMicrophonePermission()
+        skipFileRec = store.isPermRecSkipped(SecurityRecommendation.FILE_ACCESS)
+        skipNotifRec = store.isPermRecSkipped(SecurityRecommendation.NOTIFICATIONS)
+        skipCameraRec = store.isPermRecSkipped(SecurityRecommendation.CAMERA)
+        skipMicRec = store.isPermRecSkipped(SecurityRecommendation.MICROPHONE)
+        permTick++
+    }
+
+    val effectiveDark = if (followSystem) {
+        sysDark
+    } else {
+        when (themePref) {
+            1 -> true
+            0 -> false
+            else -> sysDark
+        }
+    }
+    val effectiveLanguage = if (followSystem) {
+        if (systemIsArabic) AppLanguage.AR else AppLanguage.EN
+    } else {
+        selectedLanguage
+    }
+    val effectiveLayoutDir = if (effectiveLanguage == AppLanguage.AR) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val appStrings = remember(effectiveLanguage) { stringsFor(effectiveLanguage) }
+    val pal = remember(effectiveDark, selectedPalette) { Pal(effectiveDark, selectedPalette) }
+    val app = remember { AppState() }
+    val circuit = remember { Circuit() }
+    val history = remember { History() }
+
+    val fileSaveAuthorized = remember(permTick, activeUser, isGuest) { store.isFileSaveAuthorized() }
+    val hasExternalFolderPerm = remember(permTick, storageMode, externalFolderName) { store.hasValidExternalFolderPermission() }
 
     val folderPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree()
@@ -159,38 +237,152 @@ fun App(store: Store) {
             store.setStorageMode(StorageMode.EXTERNAL)
             storageMode = StorageMode.EXTERNAL
             externalFolderName = store.externalFolderLabel()
-            Toast.makeText(ctx, "External folder: $externalFolderName", Toast.LENGTH_SHORT).show()
+            permTick++
+            Toast.makeText(ctx, appStrings.externalSub(externalFolderName), Toast.LENGTH_SHORT).show()
+            pendingAfterFileAuth?.invoke()
+            pendingAfterFileAuth = null
+        } else {
+            pendingAfterFileAuth = null
         }
     }
 
-    var lastSysDark by remember { mutableStateOf(sysDark) }
-    LaunchedEffect(sysDark) {
-        if (sysDark != lastSysDark) {
-            lastSysDark = sysDark
-            themePref = -1
+    val notifPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        notifPermGranted = granted || store.hasNotificationPermission()
+        permTick++
+        Toast.makeText(
+            ctx,
+            if (notifPermGranted) appStrings.notifPermissionGrantedToast else appStrings.notifPermissionDeniedToast,
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    val requestNotificationPermission: () -> Unit = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !store.hasNotificationPermission()) {
+            notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            notifPermGranted = true
+            permTick++
+            Toast.makeText(ctx, appStrings.notifPermissionGrantedToast, Toast.LENGTH_SHORT).show()
         }
     }
 
-    fun reloadAccountAppearance() {
-        themePref = store.darkPref()
-        selectedPalette = AppPalette.fromId(store.paletteId())
-        showGrid = store.showGrid()
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        cameraPermGranted = granted || store.hasCameraPermission()
+        permTick++
+        Toast.makeText(
+            ctx,
+            if (cameraPermGranted) appStrings.cameraPermGrantedToast else appStrings.cameraPermDeniedToast,
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
-    val dark = when (themePref) {
-        1 -> true
-        0 -> false
-        else -> sysDark
+    val requestCameraPermission: () -> Unit = {
+        if (!store.hasCameraPermission()) {
+            cameraPermLauncher.launch(Manifest.permission.CAMERA)
+        } else {
+            cameraPermGranted = true
+            permTick++
+            Toast.makeText(ctx, appStrings.cameraPermGrantedToast, Toast.LENGTH_SHORT).show()
+        }
     }
-    val pal = remember(dark, selectedPalette) { Pal(dark, selectedPalette) }
-    val app = remember { AppState() }
-    val circuit = remember { Circuit() }
-    val history = remember { History() }
 
-    val toggleTheme = {
-        val nextDark = !dark
+    val micPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        micPermGranted = granted || store.hasMicrophonePermission()
+        permTick++
+        Toast.makeText(
+            ctx,
+            if (micPermGranted) appStrings.micPermGrantedToast else appStrings.micPermDeniedToast,
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    val requestMicrophonePermission: () -> Unit = {
+        if (!store.hasMicrophonePermission()) {
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            micPermGranted = true
+            permTick++
+            Toast.makeText(ctx, appStrings.micPermGrantedToast, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val refreshPermissions: () -> Unit = {
+        notifPermGranted = store.hasNotificationPermission()
+        cameraPermGranted = store.hasCameraPermission()
+        micPermGranted = store.hasMicrophonePermission()
+        permTick++
+    }
+
+    val skipRecommendation: (SecurityRecommendation) -> Unit = { rec ->
+        store.setPermRecSkipped(rec, true)
+        when (rec) {
+            SecurityRecommendation.FILE_ACCESS -> skipFileRec = true
+            SecurityRecommendation.NOTIFICATIONS -> skipNotifRec = true
+            SecurityRecommendation.CAMERA -> skipCameraRec = true
+            SecurityRecommendation.MICROPHONE -> skipMicRec = true
+        }
+    }
+
+    val requireFileSaveAuth: (() -> Unit) -> Unit = { onAuthorized ->
+        if (store.canSaveForCurrentMode()) {
+            onAuthorized()
+        } else {
+            pendingAfterFileAuth = onAuthorized
+            showGlobalFileSecurity = true
+        }
+    }
+
+    val authorizeFileAccess: () -> Unit = {
+        pendingAfterFileAuth = null
+        showGlobalFileSecurity = true
+    }
+
+    val revokeFileAccess: () -> Unit = {
+        store.revokeFileAccessPermissions()
+        storageMode = StorageMode.APP
+        externalFolderName = store.externalFolderLabel()
+        permTick++
+        Toast.makeText(ctx, appStrings.fileAccessRevokedToast, Toast.LENGTH_SHORT).show()
+    }
+
+    val toggleTheme: () -> Unit = {
+        val nextDark = !effectiveDark
+        if (followSystem) {
+            followSystem = false
+            store.setFollowSystemPref(false)
+        }
         themePref = if (nextDark) 1 else 0
         store.setDark(nextDark)
+    }
+
+    val toggleFollowSystem: (Boolean) -> Unit = { enabled ->
+        followSystem = enabled
+        store.setFollowSystemPref(enabled)
+    }
+
+    val changeLanguage: (AppLanguage) -> Unit = { lang ->
+        if (followSystem) {
+            followSystem = false
+            store.setFollowSystemPref(false)
+        }
+        selectedLanguage = lang
+        store.setLanguagePref(lang.code)
+    }
+
+    val quickToggleLanguage: () -> Unit = {
+        val next = if (effectiveLanguage == AppLanguage.AR) AppLanguage.EN else AppLanguage.AR
+        if (followSystem) {
+            followSystem = false
+            store.setFollowSystemPref(false)
+        }
+        selectedLanguage = next
+        store.setLanguagePref(next.code)
     }
 
     val changePalette: (AppPalette) -> Unit = { p ->
@@ -199,18 +391,20 @@ fun App(store: Store) {
     }
 
     val changeStorageMode: (StorageMode) -> Unit = { mode ->
-        if (mode == StorageMode.EXTERNAL && store.externalTreeUri() == null) {
-            Toast.makeText(ctx, "Choose an external folder for projects", Toast.LENGTH_SHORT).show()
+        if (mode == StorageMode.EXTERNAL && !store.hasValidExternalFolderPermission()) {
+            Toast.makeText(ctx, appStrings.chooseExternalFolderToast, Toast.LENGTH_SHORT).show()
+            pendingAfterFileAuth = null
             folderPickerLauncher.launch(null)
         } else {
             store.setStorageMode(mode)
             storageMode = mode
+            permTick++
         }
     }
 
     val switchToUserAccount: (String) -> Unit = { targetUsername ->
         if (store.switchUser(targetUsername)) {
-            if (app.screen != "home" && app.name.isNotBlank()) {
+            if (app.screen != "home" && app.name.isNotBlank() && store.canSaveForCurrentMode()) {
                 store.save(app.name, circuit.serialize())
             }
             history.clear()
@@ -218,98 +412,263 @@ fun App(store: Store) {
             seedDemosIfEmpty()
             app.name = ""
             app.screen = "home"
+            isGuest = false
             activeUser = store.currentUser()
             reloadAccountAppearance()
-            Toast.makeText(ctx, "Switched to $targetUsername", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, appStrings.switchedAccountToast(targetUsername), Toast.LENGTH_SHORT).show()
         }
     }
 
-    LogicLabTheme(dark = dark, palette = selectedPalette) {
-        Box(Modifier.fillMaxSize().background(pal.bg)) {
-            if (!storeReady) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = pal.primary)
+    val requireLoginFromGuest: () -> Unit = {
+        if (app.screen != "home" && app.name.isNotBlank() && store.canSaveForCurrentMode()) {
+            store.save(app.name, circuit.serialize())
+        }
+        isGuest = false
+        activeUser = null
+        showSplash = false
+        app.tab = 0
+        app.screen = "home"
+        reloadAccountAppearance()
+    }
+
+    LogicLabTheme(
+        dark = effectiveDark,
+        palette = selectedPalette,
+        followSystem = followSystem,
+        fontWeightAdjustment = sysFontWeightAdj
+    ) {
+        CompositionLocalProvider(
+            LocalLayoutDirection provides effectiveLayoutDir,
+            LocalAppLanguage provides effectiveLanguage,
+            LocalAppStrings provides appStrings
+        ) {
+            Box(Modifier.fillMaxSize().background(pal.bg)) {
+                if (!storeReady) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = pal.primary)
+                    }
+                } else if (activeUser == null && !isGuest && showSplash) {
+                    SplashScreen(
+                        pal = pal,
+                        onToggleLanguage = quickToggleLanguage,
+                        onNewCircuit = {
+                            seedDemosIfEmpty()
+                            isGuest = true
+                            showSplash = false
+                            app.tab = 0
+                            app.screen = "home"
+                            openNewChooserOnHome = true
+                            reloadAccountAppearance()
+                        },
+                        onOpenProject = {
+                            seedDemosIfEmpty()
+                            isGuest = true
+                            showSplash = false
+                            app.tab = 0
+                            app.screen = "home"
+                            reloadAccountAppearance()
+                        },
+                        onOpenIcLibrary = {
+                            seedDemosIfEmpty()
+                            isGuest = true
+                            showSplash = false
+                            app.tab = 1
+                            app.screen = "home"
+                            reloadAccountAppearance()
+                        },
+                        onExplore = { showSplash = false }
+                    )
+                } else if (activeUser == null && !isGuest) {
+                    LoginScreen(
+                        store = store,
+                        pal = pal,
+                        selectedPalette = selectedPalette,
+                        storageMode = storageMode,
+                        externalFolderName = externalFolderName,
+                        showGrid = showGrid,
+                        followSystem = followSystem,
+                        selectedLanguage = selectedLanguage,
+                        fileSaveAuthorized = fileSaveAuthorized,
+                        hasExternalFolderPerm = hasExternalFolderPerm,
+                        notifPermissionGranted = notifPermGranted,
+                        cameraPermissionGranted = cameraPermGranted,
+                        micPermissionGranted = micPermGranted,
+                        skipFileRec = skipFileRec,
+                        skipNotifRec = skipNotifRec,
+                        skipCameraRec = skipCameraRec,
+                        skipMicRec = skipMicRec,
+                        onTheme = toggleTheme,
+                        onToggleGrid = { showGrid = it; store.setShowGrid(it) },
+                        onToggleFollowSystem = toggleFollowSystem,
+                        onSelectLanguage = changeLanguage,
+                        onQuickToggleLanguage = quickToggleLanguage,
+                        onSelectPalette = changePalette,
+                        onSelectStorageMode = changeStorageMode,
+                        onPickExternalFolder = { folderPickerLauncher.launch(null) },
+                        onAuthorizeFileAccess = authorizeFileAccess,
+                        onRevokeFileAccess = revokeFileAccess,
+                        onRequestNotificationPermission = requestNotificationPermission,
+                        onRequestCameraPermission = requestCameraPermission,
+                        onRequestMicrophonePermission = requestMicrophonePermission,
+                        onSkipRecommendation = skipRecommendation,
+                        onBackToSplash = { showSplash = true },
+                        onContinueAsGuest = {
+                            seedDemosIfEmpty()
+                            isGuest = true
+                            showSplash = false
+                            app.tab = 0
+                            app.screen = "home"
+                            reloadAccountAppearance()
+                        },
+                        onAuthenticated = {
+                            isGuest = false
+                            seedDemosIfEmpty()
+                            app.screen = "home"
+                            activeUser = store.currentUser()
+                            reloadAccountAppearance()
+                        }
+                    )
+                } else if (app.screen == "home") {
+                    HomeScreen(
+                        app = app,
+                        circuit = circuit,
+                        history = history,
+                        store = store,
+                        pal = pal,
+                        selectedPalette = selectedPalette,
+                        storageMode = storageMode,
+                        externalFolderName = externalFolderName,
+                        showGrid = showGrid,
+                        followSystem = followSystem,
+                        selectedLanguage = selectedLanguage,
+                        isGuest = isGuest,
+                        initialChooserOpen = openNewChooserOnHome,
+                        fileSaveAuthorized = fileSaveAuthorized,
+                        hasExternalFolderPerm = hasExternalFolderPerm,
+                        notifPermissionGranted = notifPermGranted,
+                        cameraPermissionGranted = cameraPermGranted,
+                        micPermissionGranted = micPermGranted,
+                        skipFileRec = skipFileRec,
+                        skipNotifRec = skipNotifRec,
+                        skipCameraRec = skipCameraRec,
+                        skipMicRec = skipMicRec,
+                        onConsumedInitialChooser = { openNewChooserOnHome = false },
+                        onTheme = toggleTheme,
+                        onToggleGrid = { showGrid = it; store.setShowGrid(it) },
+                        onToggleFollowSystem = toggleFollowSystem,
+                        onSelectLanguage = changeLanguage,
+                        onQuickToggleLanguage = quickToggleLanguage,
+                        onSelectPalette = changePalette,
+                        onSelectStorageMode = changeStorageMode,
+                        onPickExternalFolder = { folderPickerLauncher.launch(null) },
+                        onAuthorizeFileAccess = authorizeFileAccess,
+                        onRevokeFileAccess = revokeFileAccess,
+                        onRequestNotificationPermission = requestNotificationPermission,
+                        onRequestCameraPermission = requestCameraPermission,
+                        onRequestMicrophonePermission = requestMicrophonePermission,
+                        onSkipRecommendation = skipRecommendation,
+                        onPermissionsChanged = refreshPermissions,
+                        onRequireFileSaveAuth = requireFileSaveAuth,
+                        onSwitchUser = switchToUserAccount,
+                        onSwitchToLogin = {
+                            store.logout()
+                            isGuest = false
+                            activeUser = null
+                            showSplash = false
+                            reloadAccountAppearance()
+                        },
+                        onRequireLogin = requireLoginFromGuest,
+                        onLogout = {
+                            isGuest = false
+                            activeUser = null
+                            reloadAccountAppearance()
+                        }
+                    )
+                } else {
+                    EditorScreen(
+                        app = app,
+                        circuit = circuit,
+                        history = history,
+                        store = store,
+                        pal = pal,
+                        selectedPalette = selectedPalette,
+                        storageMode = storageMode,
+                        externalFolderName = externalFolderName,
+                        showGrid = showGrid,
+                        followSystem = followSystem,
+                        selectedLanguage = selectedLanguage,
+                        isGuest = isGuest,
+                        fileSaveAuthorized = fileSaveAuthorized,
+                        hasExternalFolderPerm = hasExternalFolderPerm,
+                        notifPermissionGranted = notifPermGranted,
+                        cameraPermissionGranted = cameraPermGranted,
+                        micPermissionGranted = micPermGranted,
+                        skipFileRec = skipFileRec,
+                        skipNotifRec = skipNotifRec,
+                        skipCameraRec = skipCameraRec,
+                        skipMicRec = skipMicRec,
+                        onTheme = toggleTheme,
+                        onToggleGrid = { showGrid = it; store.setShowGrid(it) },
+                        onToggleFollowSystem = toggleFollowSystem,
+                        onSelectLanguage = changeLanguage,
+                        onQuickToggleLanguage = quickToggleLanguage,
+                        onSelectPalette = changePalette,
+                        onSelectStorageMode = changeStorageMode,
+                        onPickExternalFolder = { folderPickerLauncher.launch(null) },
+                        onAuthorizeFileAccess = authorizeFileAccess,
+                        onRevokeFileAccess = revokeFileAccess,
+                        onRequestNotificationPermission = requestNotificationPermission,
+                        onRequestCameraPermission = requestCameraPermission,
+                        onRequestMicrophonePermission = requestMicrophonePermission,
+                        onSkipRecommendation = skipRecommendation,
+                        onRequireFileSaveAuth = requireFileSaveAuth,
+                        onSwitchUser = switchToUserAccount,
+                        onSwitchToLogin = {
+                            if (app.name.isNotBlank() && store.canSaveForCurrentMode()) store.save(app.name, circuit.serialize())
+                            store.logout()
+                            isGuest = false
+                            activeUser = null
+                            showSplash = false
+                            reloadAccountAppearance()
+                        },
+                        onRequireLogin = requireLoginFromGuest,
+                        onLogout = {
+                            if (app.name.isNotBlank() && store.canSaveForCurrentMode()) store.save(app.name, circuit.serialize())
+                            store.logout()
+                            isGuest = false
+                            activeUser = null
+                            reloadAccountAppearance()
+                        }
+                    )
                 }
-            } else if (activeUser == null && showSplash) {
-                SplashScreen(pal = pal, onExplore = { showSplash = false })
-            } else if (activeUser == null) {
-                LoginScreen(
-                    store = store,
+            }
+
+            if (showGlobalFileSecurity) {
+                FileSecurityPermissionDialog(
                     pal = pal,
-                    selectedPalette = selectedPalette,
-                    storageMode = storageMode,
-                    externalFolderName = externalFolderName,
-                    showGrid = showGrid,
-                    onTheme = toggleTheme,
-                    onToggleGrid = { showGrid = it; store.setShowGrid(it) },
-                    onSelectPalette = changePalette,
-                    onSelectStorageMode = changeStorageMode,
-                    onPickExternalFolder = { folderPickerLauncher.launch(null) },
-                    onBackToSplash = { showSplash = true },
-                    onAuthenticated = {
-                        seedDemosIfEmpty()
-                        app.screen = "home"
-                        activeUser = store.currentUser()
-                        reloadAccountAppearance()
-                    }
-                )
-            } else if (app.screen == "home") {
-                HomeScreen(
-                    app = app,
-                    circuit = circuit,
-                    history = history,
-                    store = store,
-                    pal = pal,
-                    selectedPalette = selectedPalette,
-                    storageMode = storageMode,
-                    externalFolderName = externalFolderName,
-                    showGrid = showGrid,
-                    onTheme = toggleTheme,
-                    onToggleGrid = { showGrid = it; store.setShowGrid(it) },
-                    onSelectPalette = changePalette,
-                    onSelectStorageMode = changeStorageMode,
-                    onPickExternalFolder = { folderPickerLauncher.launch(null) },
-                    onSwitchUser = switchToUserAccount,
-                    onSwitchToLogin = {
-                        store.logout()
-                        activeUser = null
-                        showSplash = false
-                        reloadAccountAppearance()
+                    onAuthorizeFolder = {
+                        showGlobalFileSecurity = false
+                        folderPickerLauncher.launch(null)
                     },
-                    onLogout = {
-                        activeUser = null
-                        reloadAccountAppearance()
-                    }
-                )
-            } else {
-                EditorScreen(
-                    app = app,
-                    circuit = circuit,
-                    history = history,
-                    store = store,
-                    pal = pal,
-                    selectedPalette = selectedPalette,
-                    storageMode = storageMode,
-                    externalFolderName = externalFolderName,
-                    showGrid = showGrid,
-                    onTheme = toggleTheme,
-                    onToggleGrid = { showGrid = it; store.setShowGrid(it) },
-                    onSelectPalette = changePalette,
-                    onSelectStorageMode = changeStorageMode,
-                    onPickExternalFolder = { folderPickerLauncher.launch(null) },
-                    onSwitchUser = switchToUserAccount,
-                    onSwitchToLogin = {
-                        if (app.name.isNotBlank()) store.save(app.name, circuit.serialize())
-                        store.logout()
-                        activeUser = null
-                        showSplash = false
-                        reloadAccountAppearance()
+                    onAuthorizeAppStorage = {
+                        showGlobalFileSecurity = false
+                        store.setFileSaveAuthorized(true)
+                        if (storageMode == StorageMode.EXTERNAL && !store.hasValidExternalFolderPermission()) {
+                            store.setStorageMode(StorageMode.APP)
+                            storageMode = StorageMode.APP
+                        }
+                        permTick++
+                        Toast.makeText(ctx, appStrings.fileAccessAuthorizedToast, Toast.LENGTH_SHORT).show()
+                        pendingAfterFileAuth?.invoke()
+                        pendingAfterFileAuth = null
                     },
-                    onLogout = {
-                        if (app.name.isNotBlank()) store.save(app.name, circuit.serialize())
-                        store.logout()
-                        activeUser = null
-                        reloadAccountAppearance()
+                    onDeny = {
+                        val hadPending = pendingAfterFileAuth != null
+                        showGlobalFileSecurity = false
+                        pendingAfterFileAuth = null
+                        if (hadPending) {
+                            Toast.makeText(ctx, appStrings.saveBlockedNoPermToast, Toast.LENGTH_SHORT).show()
+                        }
                     }
                 )
             }
@@ -327,6 +686,7 @@ fun NewProjectScreen(
     onImportClick: () -> Unit,
     onPick: (String?, Mode) -> Unit
 ) {
+    val s = LocalAppStrings.current
     val ctx = LocalContext.current
     var mode by remember { mutableStateOf(Mode.NORMAL) }
     val templates = remember(mode) {
@@ -336,106 +696,113 @@ fun NewProjectScreen(
     BackHandler { onBack() }
 
     Column(Modifier.fillMaxSize().background(pal.bg)) {
-        Row(
-            Modifier.fillMaxWidth().background(pal.brand).statusBarsPadding().padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RoundGlyph("‹") { onBack() }
-            Text("New project", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        val cardShape = RoundedCornerShape(6.dp)
+        Column(Modifier.fillMaxWidth().background(pal.topBar).statusBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RoundGlyph(if (s.isArabic) "›" else "‹", pal = pal) { onBack() }
+                Text(s.newProjectTitle, color = pal.ink, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+            }
+            HorizontalDivider(thickness = 1.dp, color = pal.border)
         }
         LazyColumn(
             contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item { Text("Mode", color = pal.sub, fontSize = 13.sp) }
+            item { Text(s.modeLabel, color = pal.sub, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("Normal", mode == Mode.NORMAL, pal) { mode = Mode.NORMAL }
-                    Pill(if (canUseFullMode) "Full" else "Full (Locked)", mode == Mode.FULL, pal) {
+                    Pill(s.modeNormal, mode == Mode.NORMAL, pal) { mode = Mode.NORMAL }
+                    Pill(if (canUseFullMode) s.modeFull else s.modeFullLocked, mode == Mode.FULL, pal) {
                         if (canUseFullMode) mode = Mode.FULL
-                        else Toast.makeText(ctx, "Permission disabled by Organization: Full mode", Toast.LENGTH_SHORT).show()
+                        else Toast.makeText(ctx, s.permDisabledFull, Toast.LENGTH_SHORT).show()
                     }
                 }
             }
             item {
                 Text(
-                    if (mode == Mode.NORMAL) "Gates, inputs and outputs. The VCC and GND pins of the ICs are disabled."
-                    else "Adds Battery, GND, resistors, diodes and transistors. ICs must be powered through pins 14 and 7.",
+                    if (mode == Mode.NORMAL) s.normalModeDesc else s.fullModeDesc,
                     color = pal.sub, fontSize = 12.sp
                 )
             }
-            item { Text("Start from scratch", color = pal.sub, fontSize = 13.sp) }
+            item { Text(s.startFromScratch, color = pal.sub, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
             item {
-                val shape = RoundedCornerShape(20.dp)
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(shape)
+                        .clip(cardShape)
                         .background(pal.card)
-                        .border(1.5.dp, pal.primary, shape)
+                        .border(1.dp, pal.primary, cardShape)
                         .clickable { onPick(null, mode) }
-                        .padding(16.dp)
+                        .padding(14.dp)
                         .testTag("empty_project_card"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(pal.brand), contentAlignment = Alignment.Center) {
-                        Text("+", color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    Box(Modifier.size(42.dp).clip(RoundedCornerShape(4.dp)).background(pal.primary), contentAlignment = Alignment.Center) {
+                        Text("+", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     }
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("Empty project", color = pal.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text("A blank canvas. Build anything.", color = pal.sub, fontSize = 13.sp)
+                        Text(s.emptyProjectTitle, color = pal.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(s.emptyProjectDesc, color = pal.sub, fontSize = 12.5.sp)
                     }
                 }
             }
             // Directly below + Empty project -> + Import project
             item {
-                val shape = RoundedCornerShape(20.dp)
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(shape)
+                        .clip(cardShape)
                         .background(pal.card)
-                        .border(1.5.dp, pal.secondary, shape)
+                        .border(1.dp, pal.border, cardShape)
                         .clickable { onImportClick() }
-                        .padding(16.dp)
+                        .padding(14.dp)
                         .testTag("import_project_card"),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(pal.brand), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(42.dp).clip(RoundedCornerShape(4.dp)).background(pal.primary), contentAlignment = Alignment.Center) {
                         if (canImport) {
-                            Icon(Icons.Default.UploadFile, contentDescription = "Import project", tint = Color.White, modifier = Modifier.size(24.dp))
+                            Icon(Icons.Default.UploadFile, contentDescription = s.importAction, tint = Color.White, modifier = Modifier.size(22.dp))
                         } else {
-                            Icon(Icons.Default.Lock, contentDescription = "Import locked", tint = Color.White, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Default.Lock, contentDescription = s.locked, tint = Color.White, modifier = Modifier.size(20.dp))
                         }
                     }
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column {
-                        Text("+ Import project", color = pal.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text("Load from 8-char user key (XXXX-XXXX) or local file.", color = pal.sub, fontSize = 13.sp)
+                        Text(s.importProjectTitle, color = pal.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(s.importProjectDesc, color = pal.sub, fontSize = 12.5.sp)
                     }
                 }
             }
-            item { Text("Or start from a template", color = pal.sub, fontSize = 13.sp) }
+            item { Text(s.templatesLabel, color = pal.sub, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
             items(templates, key = { it.key }) { l ->
-                val shape = RoundedCornerShape(20.dp)
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(shape)
+                        .clip(cardShape)
                         .background(pal.card)
-                        .border(1.dp, pal.grid, shape)
+                        .border(1.dp, pal.border, cardShape)
                         .clickable { onPick(l.key, mode) }
-                        .padding(16.dp),
+                        .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(14.dp)).background(pal.brand), contentAlignment = Alignment.Center) {
-                        Text(l.key.take(4), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Box(
+                        Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(pal.bg)
+                            .border(1.dp, pal.border, RoundedCornerShape(4.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(l.key.take(4), color = pal.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = TechMonoFont)
                     }
-                    Spacer(Modifier.width(14.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(l.name, color = pal.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Text(l.idea, color = pal.sub, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(l.localizedName(s), color = pal.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(l.localizedIdea(s), color = pal.sub, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -455,26 +822,50 @@ fun EditorScreen(
     storageMode: StorageMode,
     externalFolderName: String,
     showGrid: Boolean,
+    followSystem: Boolean,
+    selectedLanguage: AppLanguage,
+    isGuest: Boolean = false,
+    fileSaveAuthorized: Boolean = false,
+    hasExternalFolderPerm: Boolean = false,
+    notifPermissionGranted: Boolean = true,
+    cameraPermissionGranted: Boolean = false,
+    micPermissionGranted: Boolean = false,
+    skipFileRec: Boolean = false,
+    skipNotifRec: Boolean = false,
+    skipCameraRec: Boolean = false,
+    skipMicRec: Boolean = false,
     onTheme: () -> Unit,
     onToggleGrid: (Boolean) -> Unit,
+    onToggleFollowSystem: (Boolean) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onQuickToggleLanguage: () -> Unit,
     onSelectPalette: (AppPalette) -> Unit,
     onSelectStorageMode: (StorageMode) -> Unit,
     onPickExternalFolder: () -> Unit,
+    onAuthorizeFileAccess: () -> Unit = {},
+    onRevokeFileAccess: () -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
+    onRequestCameraPermission: () -> Unit = {},
+    onRequestMicrophonePermission: () -> Unit = {},
+    onSkipRecommendation: (SecurityRecommendation) -> Unit = {},
+    onRequireFileSaveAuth: (onAuthorized: () -> Unit) -> Unit = { it() },
     onSwitchUser: (String) -> Unit,
     onSwitchToLogin: () -> Unit,
+    onRequireLogin: () -> Unit = onSwitchToLogin,
     onLogout: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val d = LocalDensity.current.density
     val tm = rememberTextMeasurer()
 
     var permVersion by remember { mutableStateOf(0) }
-    val activeUserName = store.currentUser() ?: "User"
-    val userAcct = remember(permVersion, activeUserName) { store.currentUserAccount() }
-    val username = userAcct?.username ?: activeUserName
+    val activeUserName = store.currentUser() ?: if (isGuest) "guest" else "User"
+    val userAcct = remember(permVersion, activeUserName, isGuest) { if (isGuest) null else store.currentUserAccount() }
+    val username = userAcct?.username ?: if (isGuest) "Guest" else activeUserName
     val userRole = userAcct?.role ?: UserRole.USER
-    val perms = remember(permVersion, activeUserName) { store.effectivePermissions() }
+    val perms = remember(permVersion, activeUserName, isGuest) { if (isGuest) UserPermissions() else store.effectivePermissions() }
 
     var tablePage by remember { mutableStateOf(0) }
     var showSettings by remember { mutableStateOf(false) }
@@ -512,13 +903,15 @@ fun EditorScreen(
 
     fun toWorld(p: Offset): Offset = (p - pan) / (zoom * d)
     fun commit() = history.push(circuit.serialize())
-    fun autosave() { if (app.name.isNotBlank()) store.save(app.name, circuit.serialize()) }
+    fun autosave() { if (app.name.isNotBlank() && store.canSaveForCurrentMode()) store.save(app.name, circuit.serialize()) }
     fun saveNow() {
         if (app.name.isBlank()) askName = true
         else {
-            autosave()
-            store.recordOrgUserActivity(username, "Saved Project", "Saved circuit '${app.name}'.", NotificationType.SYSTEM)
-            Toast.makeText(ctx, "Saved", Toast.LENGTH_SHORT).show()
+            onRequireFileSaveAuth {
+                store.save(app.name, circuit.serialize())
+                store.recordOrgUserActivity(username, "Saved Project", "Saved circuit '${app.name}'.", NotificationType.SYSTEM)
+                Toast.makeText(ctx, s.saved, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -529,32 +922,29 @@ fun EditorScreen(
         val text = runCatching {
             ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull()
-        if (text.isNullOrBlank() || (!text.contains("N|") && !text.contains("M|"))) {
-            Toast.makeText(ctx, "Invalid circuit file", Toast.LENGTH_SHORT).show()
+        if (!isValidCircuitDocument(text)) {
+            Toast.makeText(ctx, s.invalidCircuitFile, Toast.LENGTH_SHORT).show()
             return@rememberLauncherForActivityResult
         }
         commit()
-        circuit.load(text)
+        circuit.load(text!!)
         selected = null
         autosave()
         store.recordOrgUserActivity(username, "Imported File", "Imported local circuit file into '${app.name.ifBlank { "editor" }}'.", NotificationType.SYSTEM)
         showImportDialog = false
-        Toast.makeText(ctx, "Imported circuit", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, s.importedCircuitToast, Toast.LENGTH_SHORT).show()
     }
 
     val localExportLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain")
+        contract = ActivityResultContracts.CreateDocument("text/markdown")
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val ok = runCatching {
-            ctx.contentResolver.openOutputStream(uri, "wt")?.bufferedWriter()?.use {
-                it.write(circuit.serialize())
-            }
-        }.isSuccess
+        val mdText = circuit.serializeMarkdown(app.name.ifBlank { s.untitledCircuit }, username)
+        val ok = store.writeTextToUri(uri, mdText)
         if (ok) {
-            store.recordOrgUserActivity(username, "Exported File", "Exported '${app.name.ifBlank { "circuit" }}' to device.", NotificationType.SYSTEM)
+            store.recordOrgUserActivity(username, "Exported File", "Exported '${app.name.ifBlank { "circuit" }}.md' to device.", NotificationType.SYSTEM)
         }
-        Toast.makeText(ctx, if (ok) "Exported circuit file" else "Export failed", Toast.LENGTH_SHORT).show()
+        Toast.makeText(ctx, if (ok) s.exportedFileToast else s.exportFailedToast, Toast.LENGTH_SHORT).show()
     }
 
     fun nodeAt(w: Offset): Node? = circuit.nodes.lastOrNull {
@@ -596,7 +986,7 @@ fun EditorScreen(
 
     fun rotateSelected() {
         if (!perms.canEditCircuit) {
-            Toast.makeText(ctx, "Read-only: Editing disabled by Organization", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, s.readOnlyEditingDisabled, Toast.LENGTH_SHORT).show()
             return
         }
         val n = selected ?: return
@@ -632,7 +1022,7 @@ fun EditorScreen(
 
     fun addNode(k: Kind) {
         if (!perms.canEditCircuit) {
-            Toast.makeText(ctx, "Read-only: Editing disabled by Organization", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, s.readOnlyEditingDisabled, Toast.LENGTH_SHORT).show()
             showPalette = false
             return
         }
@@ -647,17 +1037,17 @@ fun EditorScreen(
 
     fun toggleMode() {
         if (!perms.canEditCircuit) {
-            Toast.makeText(ctx, "Read-only: Editing disabled by Organization", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, s.readOnlyEditingDisabled, Toast.LENGTH_SHORT).show()
             return
         }
         if (circuit.mode1 == Mode.NORMAL) {
             if (!perms.canUseFullMode) {
-                Toast.makeText(ctx, "Permission disabled by Organization: Full mode", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, s.permDisabledFull, Toast.LENGTH_SHORT).show()
                 return
             }
             commit(); circuit.setMode(Mode.FULL)
         } else if (circuit.hasFullParts()) {
-            Toast.makeText(ctx, "Remove Battery, GND and parts first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(ctx, s.removeFullPartsFirst, Toast.LENGTH_SHORT).show()
         } else {
             commit(); circuit.setMode(Mode.NORMAL)
         }
@@ -683,263 +1073,315 @@ fun EditorScreen(
 
     BackHandler { autosave(); app.screen = "home" }
 
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().background(pal.bg)) {
+        val barBtnShape = RoundedCornerShape(6.dp)
         // top bar
-        Row(
-            Modifier.fillMaxWidth().background(pal.brand).statusBarsPadding().padding(horizontal = 6.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            RoundGlyph("‹") { autosave(); app.screen = "home" }
-            Text(
-                app.name.ifBlank { "Example" },
-                color = Color.White,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
-            )
-            RoundGlyph("↶", history.canUndo && perms.canEditCircuit) {
-                history.undo(circuit.serialize())?.let { circuit.load(it); selected = null }
-            }
-            RoundGlyph("↷", history.canRedo && perms.canEditCircuit) {
-                history.redo(circuit.serialize())?.let { circuit.load(it); selected = null }
-            }
-            Text(
-                "Save",
-                color = Color.White,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .clickable { saveNow() }
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
-                    .testTag("editor_save_button")
-            )
-            // Share button directly after Save with scrollable menu (Import / Export)
-            Box {
+        Column(Modifier.fillMaxWidth().background(pal.topBar).statusBarsPadding()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RoundGlyph(if (s.isArabic) "›" else "‹", pal = pal) { autosave(); app.screen = "home" }
+                Text(
+                    app.name.ifBlank { s.untitledCircuit },
+                    color = pal.ink,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
+                )
+                RoundGlyph("↶", pal, history.canUndo && perms.canEditCircuit) {
+                    history.undo(circuit.serialize())?.let { circuit.load(it); selected = null }
+                }
+                RoundGlyph("↷", pal, history.canRedo && perms.canEditCircuit) {
+                    history.redo(circuit.serialize())?.let { circuit.load(it); selected = null }
+                }
+                Text(
+                    s.save,
+                    color = pal.primary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    modifier = Modifier
+                        .clip(barBtnShape)
+                        .background(pal.card)
+                        .border(1.dp, pal.border, barBtnShape)
+                        .clickable { saveNow() }
+                        .padding(horizontal = 10.dp, vertical = 7.dp)
+                        .testTag("editor_save_button")
+                )
+                Spacer(Modifier.width(6.dp))
+                // Share button directly after Save with scrollable menu (Import / Export)
+                Box {
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .clip(barBtnShape)
+                            .background(pal.card)
+                            .border(1.dp, pal.border, barBtnShape)
+                            .clickable { showShareMenu = true }
+                            .testTag("editor_share_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = s.exportAction,
+                            tint = pal.ink,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showShareMenu,
+                        onDismissRequest = { showShareMenu = false },
+                        modifier = Modifier.background(pal.card)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .heightIn(max = 180.dp)
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(s.importAction, color = pal.ink, fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.UploadFile, contentDescription = null, tint = pal.primary)
+                                },
+                                onClick = {
+                                    showShareMenu = false
+                                    if (!perms.canImport) {
+                                        Toast.makeText(ctx, s.permDisabledImport, Toast.LENGTH_SHORT).show()
+                                    } else if (!perms.canEditCircuit) {
+                                        Toast.makeText(ctx, s.readOnlyEditingDisabled, Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        showImportDialog = true
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(s.exportAction, color = pal.ink, fontWeight = FontWeight.SemiBold) },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Download, contentDescription = null, tint = pal.primary)
+                                },
+                                onClick = {
+                                    showShareMenu = false
+                                    if (!perms.canShareExport) {
+                                        Toast.makeText(ctx, s.permDisabledExport, Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        exportKey = store.exportWithKey(circuit.serialize())
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.width(6.dp))
                 Box(
                     Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .clickable { showShareMenu = true }
-                        .testTag("editor_share_button"),
+                        .height(36.dp)
+                        .clip(barBtnShape)
+                        .background(pal.card)
+                        .border(1.dp, pal.border, barBtnShape)
+                        .clickable { onQuickToggleLanguage() }
+                        .padding(horizontal = 9.dp)
+                        .testTag("editor_lang_toggle_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        s.quickLangBadge,
+                        color = pal.primary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(barBtnShape)
+                        .background(pal.card)
+                        .border(1.dp, pal.border, barBtnShape)
+                        .clickable { onTheme() },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = "Share",
-                        tint = Color.White,
-                        modifier = Modifier.size(19.dp)
+                        imageVector = if (pal.dark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                        contentDescription = s.toggleThemeDesc,
+                        tint = pal.ink,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                DropdownMenu(
-                    expanded = showShareMenu,
-                    onDismissRequest = { showShareMenu = false },
-                    modifier = Modifier.background(pal.card)
+                Spacer(Modifier.width(6.dp))
+                Box(
+                    Modifier
+                        .size(36.dp)
+                        .clip(barBtnShape)
+                        .background(pal.card)
+                        .border(1.dp, pal.border, barBtnShape)
+                        .clickable { showSettings = true },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .heightIn(max = 180.dp)
-                            .verticalScroll(rememberScrollState())
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text("Import", color = pal.ink, fontWeight = FontWeight.SemiBold) },
-                            leadingIcon = {
-                                Icon(Icons.Default.UploadFile, contentDescription = null, tint = pal.primary)
-                            },
-                            onClick = {
-                                showShareMenu = false
-                                if (!perms.canImport) {
-                                    Toast.makeText(ctx, "Permission disabled by Organization: Import", Toast.LENGTH_SHORT).show()
-                                } else if (!perms.canEditCircuit) {
-                                    Toast.makeText(ctx, "Read-only: Editing disabled by Organization", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    showImportDialog = true
-                                }
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Export", color = pal.ink, fontWeight = FontWeight.SemiBold) },
-                            leadingIcon = {
-                                Icon(Icons.Default.Download, contentDescription = null, tint = pal.secondary)
-                            },
-                            onClick = {
-                                showShareMenu = false
-                                if (!perms.canShareExport) {
-                                    Toast.makeText(ctx, "Permission disabled by Organization: Export", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    exportKey = store.exportWithKey(circuit.serialize())
-                                }
-                            }
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Default.Settings,
+                        contentDescription = s.settingsDesc,
+                        tint = pal.ink,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
-            RoundGlyph(if (pal.dark) "☀" else "☾") { onTheme() }
-            Box(
-                Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .clickable { showSettings = true },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Settings,
-                    contentDescription = "Settings",
-                    tint = Color.White,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
+            HorizontalDivider(thickness = 1.dp, color = pal.border)
         }
 
         // tools
+        val editorTools = remember(s) {
+            listOf("move" to s.toolMove, "pan" to s.toolPan, "erase" to s.toolErase, "label" to s.toolLabel)
+        }
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            EDITOR_TOOLS.forEach { (k, t) ->
+            editorTools.forEach { (k, t) ->
                 Pill(t, tool == k, pal) { tool = k }
             }
             if (tool == "move" && selected != null && perms.canEditCircuit) {
-                Pill("Rotate ↻", false, pal) { rotateSelected() }
+                Pill(s.rotateBtn, false, pal) { rotateSelected() }
             }
-            Pill(if (running) "Pause" else "Run", !running, pal) { running = !running }
-            Pill("Table", false, pal) { tablePage = 0; table = buildTruthTable(circuit, page = 0) }
-            Pill(if (circuit.mode1 == Mode.FULL) "Full" else "Normal", circuit.mode1 == Mode.FULL, pal) { toggleMode() }
+            Pill(if (running) s.pauseBtn else s.runBtn, !running, pal) { running = !running }
+            Pill(s.tableBtn, false, pal) { tablePage = 0; table = buildTruthTable(circuit, page = 0, s = s) }
+            Pill(if (circuit.mode1 == Mode.FULL) s.modeFull else s.modeNormal, circuit.mode1 == Mode.FULL, pal) { toggleMode() }
         }
         Text(
-            if (!perms.canEditCircuit) "Read-only mode (editing disabled by Organization). Tap switches to test simulation."
+            if (!perms.canEditCircuit) s.hintReadOnly
             else when (tool) {
-                "move" -> "Move: drag items, tap switches, or hold an item to Copy / empty space to Paste."
-                "pan" -> "Pan: drag from a pin to another pin to draw a wire. Tap an IC pin to set In, Out or NC."
-                "erase" -> "Erase: tap an item or a wire to remove it."
-                else -> "Label: tap an item to rename it or set its value."
+                "move" -> s.hintMove
+                "pan" -> s.hintPan
+                "erase" -> s.hintErase
+                else -> s.hintLabel
             },
             color = pal.sub, fontSize = 11.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 6.dp)
         )
 
-        // canvas
+        // canvas (schematic canvas direction stays strictly LTR so IC pins & coordinates never flip in RTL)
         Box(Modifier.weight(1f).fillMaxWidth().onSizeChanged { viewSize = it }) {
-            Canvas(
-                Modifier
-                    .fillMaxSize()
-                    .clipToBounds()
-                    .pointerInput(Unit) {
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            do {
-                                val ev = awaitPointerEvent()
-                                val pressedCount = ev.changes.count { it.pressed }
-                                if (pressedCount >= 2) {
-                                    pinching = true
-                                    wireFrom = null
-                                    dragNode = null
-                                    val zc = ev.calculateZoom()
-                                    val pc = ev.calculatePan()
-                                    val cen = ev.calculateCentroid(useCurrent = true)
-                                    if (zc != 1f || pc != Offset.Zero) {
-                                        val nz = (zoom * zc).coerceIn(0.25f, 4f)
-                                        pan = cen - (cen - pan) * (nz / zoom) + pc
-                                        zoom = nz
-                                        ev.changes.forEach { if (it.positionChanged()) it.consume() }
-                                    } else if (pressedCount == 0) {
-                                        pinching = false
-                                    }
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Box(Modifier.fillMaxSize()) {
+                    Canvas(
+                        Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                            .pointerInput(Unit) {
+                                awaitEachGesture {
+                                    awaitFirstDown(requireUnconsumed = false)
+                                    do {
+                                        val ev = awaitPointerEvent()
+                                        val pressedCount = ev.changes.count { it.pressed }
+                                        if (pressedCount >= 2) {
+                                            pinching = true
+                                            wireFrom = null
+                                            dragNode = null
+                                            val zc = ev.calculateZoom()
+                                            val pc = ev.calculatePan()
+                                            val cen = ev.calculateCentroid(useCurrent = true)
+                                            if (zc != 1f || pc != Offset.Zero) {
+                                                val nz = (zoom * zc).coerceIn(0.25f, 4f)
+                                                pan = cen - (cen - pan) * (nz / zoom) + pc
+                                                zoom = nz
+                                                ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                                            } else if (pressedCount == 0) {
+                                                pinching = false
+                                            }
+                                        }
+                                    } while (ev.changes.any { it.pressed })
+                                    pinching = false
                                 }
-                            } while (ev.changes.any { it.pressed })
-                            pinching = false
-                        }
-                    }
-                    .pointerInput(perms.canEditCircuit) {
-                        detectTapGestures(
-                            onPress = { p ->
-                                if (tool == "move") {
-                                    val n = nodeAt(toWorld(p))
-                                    if (n?.kind == Kind.BUTTON) {
-                                        n.on = true; circuit.settle()
-                                        tryAwaitRelease()
-                                        n.on = false; circuit.settle()
-                                    }
-                                }
-                            },
-                            onLongPress = { p ->
-                                if (!perms.canEditCircuit) {
-                                    Toast.makeText(ctx, "Read-only: Editing disabled by Organization", Toast.LENGTH_SHORT).show()
-                                    return@detectTapGestures
-                                }
-                                dragNode = null
-                                wireFrom = null
-                                val w = toWorld(p)
-                                val n = nodeAt(w)
-                                if (n != null) {
-                                    selected = n
-                                    contextTargetNode = n
-                                    contextWorldPos = w
-                                    contextMenuAnchor = p
-                                } else {
-                                    if (copiedNode != null) {
-                                        contextTargetNode = null
-                                        contextWorldPos = w
-                                        contextMenuAnchor = p
-                                    } else {
-                                        Toast.makeText(ctx, "Hold an item first to copy it", Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            onTap = { p ->
-                                contextMenuAnchor = null
-                                val w = toWorld(p)
-                                when (tool) {
-                                    "erase" -> {
+                            }
+                            .pointerInput(perms.canEditCircuit, s) {
+                                detectTapGestures(
+                                    onPress = { p ->
+                                        if (tool == "move") {
+                                            val n = nodeAt(toWorld(p))
+                                            if (n?.kind == Kind.BUTTON) {
+                                                n.on = true; circuit.settle()
+                                                tryAwaitRelease()
+                                                n.on = false; circuit.settle()
+                                            }
+                                        }
+                                    },
+                                    onLongPress = { p ->
                                         if (!perms.canEditCircuit) {
-                                            Toast.makeText(ctx, "Read-only: Editing disabled by Organization", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(ctx, s.readOnlyEditingDisabled, Toast.LENGTH_SHORT).show()
                                             return@detectTapGestures
                                         }
+                                        dragNode = null
+                                        wireFrom = null
+                                        val w = toWorld(p)
                                         val n = nodeAt(w)
                                         if (n != null) {
-                                            commit(); circuit.remove(n); circuit.settle()
-                                            if (selected == n) selected = null
+                                            selected = n
+                                            contextTargetNode = n
+                                            contextWorldPos = w
+                                            contextMenuAnchor = p
                                         } else {
-                                            val wr = wireAt(w)
-                                            if (wr != null) { commit(); circuit.wires.remove(wr); circuit.settle() }
+                                            if (copiedNode != null) {
+                                                contextTargetNode = null
+                                                contextWorldPos = w
+                                                contextMenuAnchor = p
+                                            } else {
+                                                Toast.makeText(ctx, s.holdItemFirstToCopy, Toast.LENGTH_SHORT).show()
+                                            }
                                         }
-                                    }
-                                    "label" -> {
-                                        if (!perms.canEditCircuit) {
-                                            Toast.makeText(ctx, "Read-only: Editing disabled by Organization", Toast.LENGTH_SHORT).show()
-                                            return@detectTapGestures
-                                        }
-                                        nodeAt(w)?.let { labelTarget = it }
-                                    }
-                                    "pan" -> {
-                                        if (!perms.canEditCircuit) {
-                                            Toast.makeText(ctx, "Read-only: Editing disabled by Organization", Toast.LENGTH_SHORT).show()
-                                            return@detectTapGestures
-                                        }
-                                        val pin = pinAt(w)
-                                        if (pin != null) {
-                                            val n = pin.first
-                                            val i = pin.second
-                                            if (n.kind.isIC && i != 6 && i != 13) {
-                                                commit()
-                                                n.roles[i] = n.roles[i].next()
-                                                n.memo.fill(false)
-                                                circuit.settle()
+                                    },
+                                    onTap = { p ->
+                                        contextMenuAnchor = null
+                                        val w = toWorld(p)
+                                        when (tool) {
+                                            "erase" -> {
+                                                if (!perms.canEditCircuit) {
+                                                    Toast.makeText(ctx, s.readOnlyEditingDisabled, Toast.LENGTH_SHORT).show()
+                                                    return@detectTapGestures
+                                                }
+                                                val n = nodeAt(w)
+                                                if (n != null) {
+                                                    commit(); circuit.remove(n); circuit.settle()
+                                                    if (selected == n) selected = null
+                                                } else {
+                                                    val wr = wireAt(w)
+                                                    if (wr != null) { commit(); circuit.wires.remove(wr); circuit.settle() }
+                                                }
+                                            }
+                                            "label" -> {
+                                                if (!perms.canEditCircuit) {
+                                                    Toast.makeText(ctx, s.readOnlyEditingDisabled, Toast.LENGTH_SHORT).show()
+                                                    return@detectTapGestures
+                                                }
+                                                nodeAt(w)?.let { labelTarget = it }
+                                            }
+                                            "pan" -> {
+                                                if (!perms.canEditCircuit) {
+                                                    Toast.makeText(ctx, s.readOnlyEditingDisabled, Toast.LENGTH_SHORT).show()
+                                                    return@detectTapGestures
+                                                }
+                                                val pin = pinAt(w)
+                                                if (pin != null) {
+                                                    val n = pin.first
+                                                    val i = pin.second
+                                                    if (n.kind.isIC && i != 6 && i != 13) {
+                                                        commit()
+                                                        n.roles[i] = n.roles[i].next()
+                                                        n.memo.fill(false)
+                                                        circuit.settle()
+                                                    }
+                                                }
+                                            }
+                                            else -> {
+                                                val n = nodeAt(w)
+                                                selected = n
+                                                if (n != null && (n.kind == Kind.SWITCH || n.kind == Kind.SPST)) {
+                                                    n.on = !n.on; circuit.settle()
+                                                }
                                             }
                                         }
                                     }
-                                    else -> {
-                                        val n = nodeAt(w)
-                                        selected = n
-                                        if (n != null && (n.kind == Kind.SWITCH || n.kind == Kind.SPST)) {
-                                            n.on = !n.on; circuit.settle()
-                                        }
-                                    }
-                                }
+                                )
                             }
-                        )
-                    }
                     .pointerInput(perms.canEditCircuit) {
                         detectDragGestures(
                             onDragStart = { p ->
@@ -975,67 +1417,69 @@ fun EditorScreen(
                             onDragCancel = { wireFrom = null; dragNode = null }
                         )
                     }
-            ) {
-                @Suppress("UNUSED_VARIABLE")
-                val redrawOnSimulation = circuit.tick
-                val s = zoom * density
-                val step = 24f * s
-                if (showGrid && step > 9f) {
-                    var gx = ((pan.x % step) + step) % step
-                    while (gx < size.width) {
-                        var gy = ((pan.y % step) + step) % step
-                        while (gy < size.height) { drawCircle(pal.grid, 1.6f * density, Offset(gx, gy)); gy += step }
-                        gx += step
-                    }
-                }
-                withTransform({ translate(pan.x, pan.y); scale(s, s, Offset.Zero) }) {
-                    circuit.wires.forEach { w ->
-                        val a = circuit.byId(w.a)
-                        val b = circuit.byId(w.b)
-                        if (a != null && b != null) {
-                            drawWire(Dim.pin(a, w.ap), Dim.dir(a, w.ap), Dim.pin(b, w.bp), Dim.dir(b, w.bp), w.high, pal)
+                    ) {
+                        @Suppress("UNUSED_VARIABLE")
+                        val redrawOnSimulation = circuit.tick
+                        val sFactor = zoom * density
+                        val step = 24f * sFactor
+                        if (showGrid && step > 9f) {
+                            var gx = ((pan.x % step) + step) % step
+                            while (gx < size.width) {
+                                var gy = ((pan.y % step) + step) % step
+                                while (gy < size.height) { drawCircle(pal.grid, 1.6f * density, Offset(gx, gy)); gy += step }
+                                gx += step
+                            }
+                        }
+                        withTransform({ translate(pan.x, pan.y); scale(sFactor, sFactor, Offset.Zero) }) {
+                            circuit.wires.forEach { w ->
+                                val a = circuit.byId(w.a)
+                                val b = circuit.byId(w.b)
+                                if (a != null && b != null) {
+                                    drawWire(Dim.pin(a, w.ap), Dim.dir(a, w.ap), Dim.pin(b, w.bp), Dim.dir(b, w.bp), w.high, w.conflict, pal)
+                                }
+                            }
+                            wireFrom?.let { f -> drawWire(Dim.pin(f.first, f.second), Dim.dir(f.first, f.second), wireEnd, 0 to 0, false, false, pal, true) }
+                            circuit.nodes.forEach { drawNode(it, circuit, tm, pal, it == selected) }
                         }
                     }
-                    wireFrom?.let { f -> drawWire(Dim.pin(f.first, f.second), Dim.dir(f.first, f.second), wireEnd, 0 to 0, false, pal, true) }
-                    circuit.nodes.forEach { drawNode(it, circuit, tm, pal, it == selected) }
-                }
-            }
 
-            // Copy / Paste floating menu anchored at long-press position
-            contextMenuAnchor?.let { anchor ->
-                Box(
-                    Modifier
-                        .offset { IntOffset(anchor.x.toInt(), anchor.y.toInt()) }
-                        .size(1.dp)
-                ) {
-                    DropdownMenu(
-                        expanded = true,
-                        onDismissRequest = { contextMenuAnchor = null },
-                        modifier = Modifier.background(pal.card)
-                    ) {
-                        val target = contextTargetNode
-                        if (target != null) {
-                            DropdownMenuItem(
-                                text = { Text("Copy ${target.kind.label}", color = pal.ink, fontWeight = FontWeight.Bold) },
-                                leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, tint = pal.primary) },
-                                onClick = {
-                                    copiedNode = target
-                                    contextMenuAnchor = null
-                                    Toast.makeText(ctx, "Copied ${target.kind.label}", Toast.LENGTH_SHORT).show()
-                                }
-                            )
-                        } else {
-                            val template = copiedNode
-                            if (template != null) {
-                                DropdownMenuItem(
-                                    text = { Text("Paste ${template.kind.label}", color = pal.ink, fontWeight = FontWeight.Bold) },
-                                    leadingIcon = { Icon(Icons.Default.ContentPaste, contentDescription = null, tint = pal.primary) },
-                                    onClick = {
-                                        commit()
-                                        selected = circuit.pasteFrom(template, contextWorldPos)
-                                        contextMenuAnchor = null
+                    // Copy / Paste floating menu anchored at long-press position
+                    contextMenuAnchor?.let { anchor ->
+                        Box(
+                            Modifier
+                                .offset { IntOffset(anchor.x.toInt(), anchor.y.toInt()) }
+                                .size(1.dp)
+                        ) {
+                            DropdownMenu(
+                                expanded = true,
+                                onDismissRequest = { contextMenuAnchor = null },
+                                modifier = Modifier.background(pal.card)
+                            ) {
+                                val target = contextTargetNode
+                                if (target != null) {
+                                    DropdownMenuItem(
+                                        text = { Text(s.copyItem(target.kind.localizedLabel(s)), color = pal.ink, fontWeight = FontWeight.Bold) },
+                                        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null, tint = pal.primary) },
+                                        onClick = {
+                                            copiedNode = target
+                                            contextMenuAnchor = null
+                                            Toast.makeText(ctx, s.copiedItemToast(target.kind.localizedLabel(s)), Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                } else {
+                                    val template = copiedNode
+                                    if (template != null) {
+                                        DropdownMenuItem(
+                                            text = { Text(s.pasteItem(template.kind.localizedLabel(s)), color = pal.ink, fontWeight = FontWeight.Bold) },
+                                            leadingIcon = { Icon(Icons.Default.ContentPaste, contentDescription = null, tint = pal.primary) },
+                                            onClick = {
+                                                commit()
+                                                selected = circuit.pasteFrom(template, contextWorldPos)
+                                                contextMenuAnchor = null
+                                            }
+                                        )
                                     }
-                                )
+                                }
                             }
                         }
                     }
@@ -1045,53 +1489,82 @@ fun EditorScreen(
             // zoom controls
             Row(
                 Modifier.align(Alignment.BottomStart).padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically
             ) {
-                Pill("−", false, pal) { zoomBy(1f / 1.25f) }
+                Pill("-", false, pal) { zoomBy(1f / 1.25f) }
                 Pill("+", false, pal) { zoomBy(1.25f) }
-                Pill("Fit", false, pal) { fitView() }
-                Text("${(zoom * 100).toInt()}%", color = pal.sub, fontSize = 12.sp)
+                Pill(s.fitBtn, false, pal) { fitView() }
+                Text(
+                    "${(zoom * 100).toInt()}%",
+                    color = pal.sub,
+                    fontSize = 12.sp,
+                    fontFamily = TechMonoFont,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
             if (!showPalette) {
-                Text(
-                    "+", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(16.dp)
-                        .size(58.dp)
-                        .clip(CircleShape)
-                        .background(pal.brand)
+                        .size(50.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(pal.primary)
                         .clickable {
                             if (perms.canEditCircuit) showPalette = true
-                            else Toast.makeText(ctx, "Read-only: Editing disabled by Organization", Toast.LENGTH_SHORT).show()
-                        }
-                        .padding(top = 6.dp)
-                )
+                            else Toast.makeText(ctx, s.readOnlyEditingDisabled, Toast.LENGTH_SHORT).show()
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = s.addElementTitle,
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
             } else {
                 val groupedKinds = remember(circuit.mode1) {
                     val groups = if (circuit.mode1 == Mode.FULL) FULL_PALETTE_GROUPS else NORMAL_PALETTE_GROUPS
                     groups.map { g -> g to Kind.entries.filter { it.group == g } }
                 }
+                val sheetShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
+                val chipShape = RoundedCornerShape(6.dp)
                 Column(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .heightIn(max = 380.dp)
-                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .clip(sheetShape)
                         .background(pal.card)
+                        .border(1.dp, pal.border, sheetShape)
                         .verticalScroll(rememberScrollState())
                         .padding(16.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Add element", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
-                        Text("Close", color = pal.primary, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { showPalette = false }.padding(6.dp))
+                        Text(s.addElementTitle, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                        Text(s.close, color = pal.primary, fontWeight = FontWeight.Bold, modifier = Modifier.clickable { showPalette = false }.padding(6.dp))
                     }
                     groupedKinds.forEach { (g, itemsInGroup) ->
-                        Text(g, color = pal.sub, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+                        Text(paletteGroupLabel(g, s), color = pal.sub, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             itemsInGroup.forEach { k ->
-                                Pill(if (k.isIC) "${k.label} ${k.chip}" else k.label, false, pal) { addNode(k) }
+                                Row(
+                                    modifier = Modifier
+                                        .clip(chipShape)
+                                        .background(pal.bg)
+                                        .border(1.dp, pal.border, chipShape)
+                                        .clickable { addNode(k) }
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(k.localizedLabel(s), color = pal.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    if (k.isIC) {
+                                        Text(k.chip, color = pal.primary, fontSize = 12.sp, fontFamily = TechMonoFont, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                             }
                         }
                     }
@@ -1111,13 +1584,15 @@ fun EditorScreen(
         }
     }
     if (askName) {
-        NameDialog("Project name", "", pal, { askName = false }) { t ->
+        NameDialog(s.projectNameTitle, "", pal, { askName = false }) { t ->
             askName = false
             if (t.isNotBlank()) {
-                app.name = t
-                autosave()
-                store.recordOrgUserActivity(username, "Saved Project", "Saved circuit '$t'.", NotificationType.SYSTEM)
-                Toast.makeText(ctx, "Saved", Toast.LENGTH_SHORT).show()
+                onRequireFileSaveAuth {
+                    app.name = t
+                    store.save(t, circuit.serialize())
+                    store.recordOrgUserActivity(username, "Saved Project", "Saved circuit '$t'.", NotificationType.SYSTEM)
+                    Toast.makeText(ctx, s.saved, Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -1128,7 +1603,7 @@ fun EditorScreen(
             pal = pal,
             onPageChange = { newPage ->
                 tablePage = newPage
-                table = buildTruthTable(circuit, page = newPage, pageSize = 64)
+                table = buildTruthTable(circuit, page = newPage, pageSize = 64, s = s)
             },
             onClose = { table = null }
         )
@@ -1140,14 +1615,14 @@ fun EditorScreen(
             onImportByKey = { key ->
                 val data = store.importByKey(key)
                 if (data == null) {
-                    "No circuit found for key $key."
+                    s.noCircuitForKey(key)
                 } else {
                     commit()
                     circuit.load(data)
                     selected = null
                     autosave()
                     showImportDialog = false
-                    Toast.makeText(ctx, "Imported circuit ($key)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "${s.importedCircuitToast} ($key)", Toast.LENGTH_SHORT).show()
                     null
                 }
             },
@@ -1164,11 +1639,13 @@ fun EditorScreen(
             generatedKey = key,
             onCopyKey = { k ->
                 clipboard.setText(AnnotatedString(k))
-                Toast.makeText(ctx, "Copied key $k", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, "${s.copied}: $k", Toast.LENGTH_SHORT).show()
             },
             onExportToLocal = {
-                val safeName = app.name.ifBlank { "circuit" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                localExportLauncher.launch("$safeName.logiclab")
+                onRequireFileSaveAuth {
+                    val safeName = app.name.ifBlank { "circuit" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    localExportLauncher.launch("$safeName.md")
+                }
             },
             onDismiss = { exportKey = null }
         )
@@ -1178,18 +1655,37 @@ fun EditorScreen(
         SettingsDialog(
             username = username,
             userRole = userRole,
-            isLoggedIn = true,
+            isLoggedIn = !isGuest,
             dark = pal.dark,
             showGrid = showGrid,
+            followSystem = followSystem,
+            selectedLanguage = selectedLanguage,
             selectedPalette = selectedPalette,
             storageMode = storageMode,
             externalFolderName = externalFolderName,
+            fileSaveAuthorized = fileSaveAuthorized,
+            hasExternalFolderPerm = hasExternalFolderPerm,
+            notifPermissionGranted = notifPermissionGranted,
+            cameraPermissionGranted = cameraPermissionGranted,
+            micPermissionGranted = micPermissionGranted,
+            skipFileRec = skipFileRec,
+            skipNotifRec = skipNotifRec,
+            skipCameraRec = skipCameraRec,
+            skipMicRec = skipMicRec,
             pal = pal,
             onToggleDark = { onTheme() },
             onToggleGrid = onToggleGrid,
+            onToggleFollowSystem = onToggleFollowSystem,
+            onSelectLanguage = onSelectLanguage,
             onSelectPalette = onSelectPalette,
             onSelectStorageMode = onSelectStorageMode,
             onPickExternalFolder = onPickExternalFolder,
+            onAuthorizeFileAccess = onAuthorizeFileAccess,
+            onRevokeFileAccess = onRevokeFileAccess,
+            onRequestNotificationPermission = onRequestNotificationPermission,
+            onRequestCameraPermission = onRequestCameraPermission,
+            onRequestMicrophonePermission = onRequestMicrophonePermission,
+            onSkipRecommendation = onSkipRecommendation,
             onOpenAvatarPicker = {
                 showSettings = false
                 showAvatarPicker = true
@@ -1201,6 +1697,11 @@ fun EditorScreen(
             onSwitchUser = {
                 showSettings = false
                 showSwitchUser = true
+            },
+            onSignIn = {
+                showSettings = false
+                autosave()
+                onRequireLogin()
             },
             onOpenTerms = { showTerms = true },
             onOpenCredits = { showCredits = true },
@@ -1260,7 +1761,7 @@ fun EditorScreen(
             ownerAccount = userAcct,
             onCopyKey = { k ->
                 clipboard.setText(AnnotatedString(k))
-                Toast.makeText(ctx, "Copied organization key", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, s.copiedOrgKeyToast, Toast.LENGTH_SHORT).show()
             },
             onMembersUpdated = { permVersion++ },
             onClose = { showOrgPanel = false }
@@ -1273,17 +1774,19 @@ fun EditorScreen(
 
 @Composable
 fun TruthTableDialog(t: TTResult, page: Int, pal: Pal, onPageChange: (Int) -> Unit, onClose: () -> Unit) {
+    val s = LocalAppStrings.current
     val pageSize = 64
     val totalPages = max(1, (t.totalRows + pageSize - 1) / pageSize)
 
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = pal.card,
+        shape = RoundedCornerShape(8.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Truth table", color = pal.ink, modifier = Modifier.weight(1f))
+                Text(s.truthTableTitle, color = pal.ink, modifier = Modifier.weight(1f))
                 if (t.error == null && totalPages > 1) {
-                    Text("Page ${page + 1} / $totalPages", color = pal.sub, fontSize = 12.sp)
+                    Text(s.pageOf(page + 1, totalPages), color = pal.sub, fontSize = 12.sp, fontFamily = TechMonoFont)
                 }
             }
         },
@@ -1292,39 +1795,44 @@ fun TruthTableDialog(t: TTResult, page: Int, pal: Pal, onPageChange: (Int) -> Un
                 Text(t.error, color = pal.sub)
             } else {
                 Column {
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(pal.brand)
-                            .padding(vertical = 8.dp)
-                    ) {
-                        t.heads.forEach { h ->
-                            Text(
-                                h,
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                        items(t.rows.size) { rowIdx ->
-                            val r = t.rows[rowIdx]
-                            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                                r.forEachIndexed { i, v ->
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        Column {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(pal.primary)
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                t.heads.forEach { h ->
                                     Text(
-                                        v,
-                                        color = if (i < t.nIn) pal.ink else pal.primary,
-                                        fontSize = 14.sp,
-                                        fontWeight = if (i < t.nIn) FontWeight.Normal else FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace,
+                                        h,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = TechMonoFont,
+                                        fontSize = 13.sp,
                                         textAlign = TextAlign.Center,
                                         modifier = Modifier.weight(1f)
                                     )
+                                }
+                            }
+
+                            LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                                items(t.rows.size) { rowIdx ->
+                                    val r = t.rows[rowIdx]
+                                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                        r.forEachIndexed { i, v ->
+                                            Text(
+                                                v,
+                                                color = if (i < t.nIn) pal.ink else pal.primary,
+                                                fontSize = 14.sp,
+                                                fontWeight = if (i < t.nIn) FontWeight.Normal else FontWeight.Bold,
+                                                fontFamily = TechMonoFont,
+                                                textAlign = TextAlign.Center,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1337,15 +1845,16 @@ fun TruthTableDialog(t: TTResult, page: Int, pal: Pal, onPageChange: (Int) -> Un
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Pill("‹ Prev", page > 0, pal) {
+                            Pill(s.prevPage, page > 0, pal) {
                                 if (page > 0) onPageChange(page - 1)
                             }
                             Text(
-                                "Rows ${page * pageSize + 1}–${minOf((page + 1) * pageSize, t.totalRows)} of ${t.totalRows}",
+                                s.rowsRange(page * pageSize + 1, minOf((page + 1) * pageSize, t.totalRows), t.totalRows),
                                 color = pal.sub,
-                                fontSize = 11.sp
+                                fontSize = 11.sp,
+                                fontFamily = TechMonoFont
                             )
-                            Pill("Next ›", page < totalPages - 1, pal) {
+                            Pill(s.nextPage, page < totalPages - 1, pal) {
                                 if (page < totalPages - 1) onPageChange(page + 1)
                             }
                         }
@@ -1353,6 +1862,6 @@ fun TruthTableDialog(t: TTResult, page: Int, pal: Pal, onPageChange: (Int) -> Un
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text("Close", color = pal.primary) } }
+        confirmButton = { TextButton(onClick = onClose) { Text(s.close, color = pal.primary) } }
     )
 }

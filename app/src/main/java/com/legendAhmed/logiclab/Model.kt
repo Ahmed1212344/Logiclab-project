@@ -1,8 +1,13 @@
 package com.legendAhmed.logiclab
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -10,6 +15,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.SharedPreferencesMigration
 import androidx.datastore.preferences.core.MutablePreferences
@@ -19,6 +26,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.max
@@ -111,12 +122,19 @@ data class Team(
     }
 }
 
+enum class ChatMediaType { TEXT, IMAGE, VOICE }
+
+enum class SecurityRecommendation { FILE_ACCESS, NOTIFICATIONS, CAMERA, MICROPHONE }
+
 @Immutable
 data class TeamMessage(
     val id: String,
     val senderUsername: String,
     val text: String,
-    val timestamp: Long
+    val timestamp: Long,
+    val mediaType: ChatMediaType = ChatMediaType.TEXT,
+    val mediaPath: String? = null,
+    val durationSec: Int = 0
 )
 
 @Immutable
@@ -290,6 +308,7 @@ class Node(val id: Int, val kind: Kind, x: Float, y: Float, label: String = "") 
 
 class Wire(val a: Int, val ap: Int, val b: Int, val bp: Int) {
     var high = false
+    var conflict = false
 }
 
 /* ============================================================
@@ -589,7 +608,25 @@ class Circuit {
             n.burnt = false
             if (n.kind == Kind.HEX) n.hexVal = hexOf(n)
         }
-        for (w in wires) w.high = high.contains(nets.find(key(w.a, w.ap)))
+        val drivenHigh = HashSet<Int>()
+        val drivenLow = HashSet<Int>()
+        for (n in nodes) {
+            if (n.kind.isSource) {
+                val r = nets.find(key(n.id, 0))
+                if (n.on) drivenHigh.add(r) else drivenLow.add(r)
+            } else if (n.kind.isIC) {
+                val us = units[n]!!
+                for (u in us) {
+                    val r = nets.find(key(n.id, u.out))
+                    if (n.memo[u.out]) drivenHigh.add(r) else drivenLow.add(r)
+                }
+            }
+        }
+        for (w in wires) {
+            val r = nets.find(key(w.a, w.ap))
+            w.high = high.contains(r)
+            w.conflict = drivenHigh.contains(r) && drivenLow.contains(r)
+        }
     }
 
     private fun hexOf(n: Node): Int =
@@ -743,7 +780,12 @@ class Circuit {
             }
             if (nd.kind == Kind.HEX) nd.hexVal = hexOf(nd)
         }
-        for (w in wires) w.high = volt(pnet[w.a]!![w.ap]) > 2.0
+        for (w in wires) {
+            val na = byId(w.a)
+            val nb = byId(w.b)
+            w.high = volt(pnet[w.a]!![w.ap]) > 2.0
+            w.conflict = (na?.burnt == true) || (nb?.burnt == true)
+        }
     }
 
     /* ---------------- save / load ---------------- */
@@ -751,21 +793,28 @@ class Circuit {
         appendLine("M|${mode1.name}")
         nodes.forEach { n ->
             val roles = if (n.kind.isIC) n.roles.joinToString("") { r -> r.ch.toString() } else "-"
-            val lab = n.label.replace("|", " ").replace("\n", " ")
+            val lab = n.label.replace("|", " ").replace("\r", " ").replace("\n", " ")
             appendLine("N|${n.id}|${n.kind.name}|${n.x}|${n.y}|${if (n.on) 1 else 0}|${n.value}|$roles|${n.rot}|$lab")
         }
         wires.forEach { appendLine("W|${it.a}|${it.ap}|${it.b}|${it.bp}") }
     }
 
+    fun serializeMarkdown(projectName: String, author: String = "User"): String =
+        formatCircuitMarkdown(projectName, serialize(), author)
+
     fun load(text: String) {
         clearAll()
         mode1 = Mode.NORMAL
         var maxId = 0
-        text.lineSequence().forEach { line ->
+        val sourceText = extractLogicLabBlock(text) ?: text
+        sourceText.replace("\r\n", "\n").lineSequence().forEach { rawLine ->
+            val line = rawLine.trim()
             val p = line.split("|")
             when (p.firstOrNull()) {
                 "M" -> {
-                    mode1 = runCatching { Mode.valueOf(p[1]) }.getOrDefault(Mode.NORMAL)
+                    if (p.size >= 2) {
+                        mode1 = runCatching { Mode.valueOf(p[1].trim()) }.getOrDefault(Mode.NORMAL)
+                    }
                 }
                 "N" -> {
                     if (p.size >= 8) {
@@ -1063,18 +1112,23 @@ class Store(private val ctx: Context) {
         email: String,
         password: String,
         plan: String = "Basic",
-        age: Int = 18
+        age: Int = 18,
+        ar: Boolean = false
     ): Pair<Boolean, String?> {
         val clean = username.trim()
         val cleanEmail = email.trim()
-        if (clean.isBlank() || password.isBlank()) return false to "Username and password are required."
-        if (!isValidEmail(cleanEmail)) return false to "Please enter a valid email address."
+        if (clean.isBlank() || password.isBlank()) {
+            return false to if (ar) "اسم المستخدم وكلمة المرور مطلوبان." else "Username and password are required."
+        }
+        if (!isValidEmail(cleanEmail)) {
+            return false to if (ar) "يرجى إدخال بريد إلكتروني صحيح." else "Please enter a valid email address."
+        }
         val current = getUsers().toMutableList()
         if (current.any { it.username.equals(clean, ignoreCase = true) }) {
-            return false to "Username already exists."
+            return false to if (ar) "اسم المستخدم موجود بالفعل." else "Username already exists."
         }
         if (current.any { it.email.isNotBlank() && it.email.equals(cleanEmail, ignoreCase = true) }) {
-            return false to "An account with this email already exists."
+            return false to if (ar) "يوجد حساب مسجل بهذا البريد الإلكتروني بالفعل." else "An account with this email already exists."
         }
         current.add(
             UserAccount(
@@ -1101,7 +1155,8 @@ class Store(private val ctx: Context) {
         orgDepartment: String,
         orgContact: String,
         memberRoles: List<String>,
-        orgKey: String
+        orgKey: String,
+        ar: Boolean = false
     ): Pair<List<UserAccount>?, String?> {
         val cleanOwner = ownerUsername.trim()
         val cleanEmail = ownerEmail.trim()
@@ -1110,20 +1165,20 @@ class Store(private val ctx: Context) {
         val cleanContact = orgContact.trim()
 
         if (cleanOwner.isBlank() || ownerPassword.isBlank()) {
-            return null to "Owner username and password are required."
+            return null to if (ar) "اسم مستخدم المالك وكلمة المرور مطلوبان." else "Owner username and password are required."
         }
         if (!isValidEmail(cleanEmail)) {
-            return null to "Please enter a valid email address."
+            return null to if (ar) "يرجى إدخال بريد إلكتروني صحيح." else "Please enter a valid email address."
         }
         if (cleanOrg.isBlank() || cleanDept.isBlank() || cleanContact.isBlank()) {
-            return null to "Please fill in all organization details."
+            return null to if (ar) "يرجى ملء جميع بيانات المؤسسة." else "Please fill in all organization details."
         }
         val current = getUsers().toMutableList()
         if (current.any { it.username.equals(cleanOwner, ignoreCase = true) }) {
-            return null to "Owner username already exists."
+            return null to if (ar) "اسم مستخدم المالك موجود بالفعل." else "Owner username already exists."
         }
         if (current.any { it.email.isNotBlank() && it.email.equals(cleanEmail, ignoreCase = true) }) {
-            return null to "An account with this email already exists."
+            return null to if (ar) "يوجد حساب مسجل بهذا البريد الإلكتروني بالفعل." else "An account with this email already exists."
         }
 
         val orgId = "org_${System.currentTimeMillis()}"
@@ -1183,18 +1238,23 @@ class Store(private val ctx: Context) {
         password: String,
         age: Int,
         customRoleTitle: String,
-        permissions: UserPermissions
+        permissions: UserPermissions,
+        ar: Boolean = false
     ): Pair<Boolean, String?> {
         val clean = username.trim()
         val cleanEmail = email.trim()
-        if (clean.isBlank() || password.isBlank()) return false to "Username and password cannot be empty."
-        if (cleanEmail.isNotBlank() && !isValidEmail(cleanEmail)) return false to "Invalid email format."
+        if (clean.isBlank() || password.isBlank()) {
+            return false to if (ar) "لا يمكن أن يكون اسم المستخدم أو كلمة المرور فارغاً." else "Username and password cannot be empty."
+        }
+        if (cleanEmail.isNotBlank() && !isValidEmail(cleanEmail)) {
+            return false to if (ar) "صيغة البريد الإلكتروني غير صالحة." else "Invalid email format."
+        }
         val current = getUsers().toMutableList()
         if (current.any { it.username.equals(clean, ignoreCase = true) }) {
-            return false to "Username already exists."
+            return false to if (ar) "اسم المستخدم موجود بالفعل." else "Username already exists."
         }
         if (cleanEmail.isNotBlank() && current.any { it.email.equals(cleanEmail, ignoreCase = true) }) {
-            return false to "Email already used by another account."
+            return false to if (ar) "البريد الإلكتروني مستخدم لحساب آخر." else "Email already used by another account."
         }
         current.add(
             UserAccount(
@@ -1220,25 +1280,30 @@ class Store(private val ctx: Context) {
         password: String,
         age: Int,
         customRoleTitle: String,
-        permissions: UserPermissions
+        permissions: UserPermissions,
+        ar: Boolean = false
     ): Pair<Boolean, String?> {
         val cleanNew = newUsername.trim()
         val cleanEmail = email.trim()
-        if (cleanNew.isBlank() || password.isBlank()) return false to "Username and password cannot be empty."
-        if (cleanEmail.isNotBlank() && !isValidEmail(cleanEmail)) return false to "Invalid email format."
+        if (cleanNew.isBlank() || password.isBlank()) {
+            return false to if (ar) "لا يمكن أن يكون اسم المستخدم أو كلمة المرور فارغاً." else "Username and password cannot be empty."
+        }
+        if (cleanEmail.isNotBlank() && !isValidEmail(cleanEmail)) {
+            return false to if (ar) "صيغة البريد الإلكتروني غير صالحة." else "Invalid email format."
+        }
         val current = getUsers()
         val target = current.firstOrNull { it.username.equals(oldUsername, ignoreCase = true) }
-            ?: return false to "Account not found."
+            ?: return false to if (ar) "لم يتم العثور على الحساب." else "Account not found."
         if (!oldUsername.equals(cleanNew, ignoreCase = true) &&
             current.any { it.username.equals(cleanNew, ignoreCase = true) }
         ) {
-            return false to "Username '$cleanNew' is already taken."
+            return false to if (ar) "اسم المستخدم '$cleanNew' مستخدم بالفعل." else "Username '$cleanNew' is already taken."
         }
         if (cleanEmail.isNotBlank() && current.any {
                 !it.username.equals(oldUsername, ignoreCase = true) && it.email.equals(cleanEmail, ignoreCase = true)
             }
         ) {
-            return false to "Email '$cleanEmail' is already used."
+            return false to if (ar) "البريد '$cleanEmail' مستخدم بالفعل." else "Email '$cleanEmail' is already used."
         }
 
         val updatedUsers = current.map { u ->
@@ -1316,17 +1381,31 @@ class Store(private val ctx: Context) {
         return true
     }
 
-    fun login(identifier: String, password: String, selectedRole: UserRole = UserRole.USER): LoginResult {
+    fun login(
+        identifier: String,
+        password: String,
+        selectedRole: UserRole = UserRole.USER,
+        ar: Boolean = false
+    ): LoginResult {
         val clean = identifier.trim()
         val match = getUsers().firstOrNull {
             (it.username.equals(clean, ignoreCase = true) ||
                 (it.email.isNotBlank() && it.email.equals(clean, ignoreCase = true))) &&
                 it.password == password
-        } ?: return LoginResult.Error("Invalid username/email or password.")
+        } ?: return LoginResult.Error(
+            if (ar) "اسم المستخدم/البريد أو كلمة المرور غير صحيحة." else "Invalid username/email or password."
+        )
 
         if (match.role != selectedRole) {
-            val expected = if (match.role == UserRole.ORGANIZATION) "Organization" else "User"
-            return LoginResult.Error("This account is registered under $expected. Select $expected role.")
+            val expected = if (match.role == UserRole.ORGANIZATION) {
+                if (ar) "مؤسسة" else "Organization"
+            } else {
+                if (ar) "مستخدم" else "User"
+            }
+            return LoginResult.Error(
+                if (ar) "هذا الحساب مسجل كـ $expected. اختر دور $expected."
+                else "This account is registered under $expected. Select $expected role."
+            )
         }
         putString("active_user", match.username)
         recordOrgUserActivity(
@@ -1366,7 +1445,93 @@ class Store(private val ctx: Context) {
         return if (acct.role == UserRole.ORGANIZATION) UserPermissions() else acct.permissions
     }
 
-    // --- 2. Storage Mode (In-App DataStore vs External Device Folder) ---
+    // --- 2. Storage Mode & File Access Security ---
+    fun isFileSaveAuthorized(): Boolean = dsBoolean("${prefix()}file_save_auth", false)
+
+    fun setFileSaveAuthorized(granted: Boolean) {
+        putBoolean("${prefix()}file_save_auth", granted)
+    }
+
+    fun isPermRecSkipped(rec: SecurityRecommendation): Boolean =
+        dsBoolean("${prefix()}skip_rec_${rec.name.lowercase()}", false)
+
+    fun setPermRecSkipped(rec: SecurityRecommendation, skipped: Boolean = true) {
+        putBoolean("${prefix()}skip_rec_${rec.name.lowercase()}", skipped)
+    }
+
+    fun hasValidExternalFolderPermission(): Boolean {
+        val raw = externalTreeUri() ?: return false
+        val target = runCatching { Uri.parse(raw) }.getOrNull() ?: return false
+        return runCatching {
+            ctx.contentResolver.persistedUriPermissions.any {
+                it.uri == target && it.isReadPermission && it.isWritePermission
+            }
+        }.getOrDefault(false)
+    }
+
+    fun canSaveForCurrentMode(): Boolean =
+        if (storageMode() == StorageMode.EXTERNAL) {
+            isFileSaveAuthorized() && hasValidExternalFolderPermission()
+        } else {
+            isFileSaveAuthorized()
+        }
+
+    fun revokeFileAccessPermissions() {
+        val raw = externalTreeUri()
+        if (raw != null) {
+            runCatching {
+                val uri = Uri.parse(raw)
+                val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                ctx.contentResolver.releasePersistableUriPermission(uri, flags)
+            }
+        }
+        removeString("external_tree_uri")
+        setStorageMode(StorageMode.APP)
+        setFileSaveAuthorized(false)
+    }
+
+    fun hasNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return runCatching {
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+    }
+
+    fun hasCameraPermission(): Boolean = runCatching {
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    fun hasMicrophonePermission(): Boolean = runCatching {
+        ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+    }.getOrDefault(false)
+
+    private fun postSystemNotificationIfAllowed(title: String, body: String) {
+        if (!hasNotificationPermission()) return
+        runCatching {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    "logiclab_alerts",
+                    "Logic Lab Alerts",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Team updates, organization announcements, and circuit save notices."
+                }
+                nm.createNotificationChannel(channel)
+            }
+            val notif = NotificationCompat.Builder(ctx, "logiclab_alerts")
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setAutoCancel(true)
+                .build()
+            nm.notify((System.currentTimeMillis() and 0x7FFFFFFF).toInt(), notif)
+        }
+    }
+
     fun storageMode(): StorageMode {
         val raw = dsString("storage_mode", StorageMode.APP.name)
         return runCatching { StorageMode.valueOf(raw ?: StorageMode.APP.name) }.getOrDefault(StorageMode.APP)
@@ -1388,6 +1553,7 @@ class Store(private val ctx: Context) {
             ctx.contentResolver.takePersistableUriPermission(uri, flags)
         }
         putString("external_tree_uri", uri.toString())
+        setFileSaveAuthorized(true)
     }
 
     fun externalFolderLabel(): String {
@@ -1404,7 +1570,7 @@ class Store(private val ctx: Context) {
         val treeUri = runCatching { Uri.parse(raw) }.getOrNull() ?: return emptyList()
         val treeDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return emptyList()
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId)
-        val result = ArrayList<Pair<String, Uri>>()
+        val byName = LinkedHashMap<String, Pair<String, Uri>>()
         val proj = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -1420,15 +1586,20 @@ class Store(private val ctx: Context) {
                     val displayName = cursor.getString(nameCol) ?: continue
                     val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else ""
                     if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
-                    if (displayName.endsWith(".logiclab", ignoreCase = true)) {
-                        val projName = displayName.removeSuffix(".logiclab")
+                    val isMd = displayName.endsWith(".md", ignoreCase = true)
+                    val isLegacy = displayName.endsWith(".logiclab", ignoreCase = true) ||
+                        displayName.endsWith(".txt", ignoreCase = true)
+                    if (isMd || isLegacy) {
+                        val projName = displayName.substringBeforeLast('.')
                         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                        result.add(projName to docUri)
+                        if (isMd || !byName.containsKey(projName)) {
+                            byName[projName] = displayName to docUri
+                        }
                     }
                 }
             }
         }
-        return result
+        return byName.entries.map { (name, pair) -> name to pair.second }
     }
 
     private fun dsNames(): List<String> =
@@ -1466,7 +1637,7 @@ class Store(private val ctx: Context) {
     }
 
     fun names(): List<String> {
-        if (storageMode() == StorageMode.EXTERNAL && externalTreeUri() != null) {
+        if (storageMode() == StorageMode.EXTERNAL && hasValidExternalFolderPermission()) {
             val ext = externalEntries().map { it.first }
             val combined = (ext + dsNames()).distinct()
             return combined
@@ -1475,7 +1646,7 @@ class Store(private val ctx: Context) {
     }
 
     fun read(name: String): String {
-        if (storageMode() == StorageMode.EXTERNAL && externalTreeUri() != null) {
+        if (storageMode() == StorageMode.EXTERNAL && hasValidExternalFolderPermission()) {
             val match = externalEntries().firstOrNull { it.first == name }
             if (match != null) {
                 val text = runCatching {
@@ -1487,22 +1658,36 @@ class Store(private val ctx: Context) {
         return dsRead(name)
     }
 
+    fun writeTextToUri(uri: Uri, content: String): Boolean {
+        val modes = listOf("wt", "w", "rwt")
+        for (mode in modes) {
+            val ok = runCatching {
+                ctx.contentResolver.openOutputStream(uri, mode)?.bufferedWriter()?.use {
+                    it.write(content)
+                    it.flush()
+                } != null
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        return false
+    }
+
     fun save(name: String, data: String) {
-        // Always keep in-app copy in sync and write to external folder when External mode is active
+        // Always keep in-app copy in sync and write styled .md sheet when External mode is authorized
         dsSave(name, data)
-        if (storageMode() == StorageMode.EXTERNAL && externalTreeUri() != null) {
+        if (storageMode() == StorageMode.EXTERNAL && hasValidExternalFolderPermission()) {
             val raw = externalTreeUri() ?: return
             val treeUri = runCatching { Uri.parse(raw) }.getOrNull() ?: return
             val existing = externalEntries().firstOrNull { it.first == name }?.second
+            val safeFileName = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "circuit" }
             val targetUri = existing ?: runCatching {
                 val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
                 val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
-                DocumentsContract.createDocument(ctx.contentResolver, parentUri, "text/plain", "$name.logiclab")
+                DocumentsContract.createDocument(ctx.contentResolver, parentUri, "text/markdown", "$safeFileName.md")
             }.getOrNull()
             if (targetUri != null) {
-                runCatching {
-                    ctx.contentResolver.openOutputStream(targetUri, "wt")?.bufferedWriter()?.use { it.write(data) }
-                }
+                val mdContent = formatCircuitMarkdown(name, data, currentUser() ?: "Guest")
+                writeTextToUri(targetUri, mdContent)
             }
         }
     }
@@ -1602,6 +1787,12 @@ class Store(private val ctx: Context) {
     fun showGrid(): Boolean = dsBoolean("${prefix()}show_grid", true)
     fun setShowGrid(v: Boolean) { putBoolean("${prefix()}show_grid", v) }
 
+    fun languagePref(): String = dsString("${prefix()}lang", "en") ?: "en"
+    fun setLanguagePref(code: String) { putString("${prefix()}lang", if (code == "ar") "ar" else "en") }
+
+    fun followSystemPref(): Boolean = dsBoolean("${prefix()}follow_sys", false)
+    fun setFollowSystemPref(v: Boolean) { putBoolean("${prefix()}follow_sys", v) }
+
     // --- 5. Project Visibility (Private / Public) ---
     fun isProjectPublic(projectName: String, ownerUsername: String = currentUser() ?: "guest"): Boolean =
         dsBoolean("u_${ownerUsername}_pub_$projectName", false)
@@ -1677,8 +1868,8 @@ class Store(private val ctx: Context) {
             putBoolean("welcome_notif_seeded", true)
             pushNotification(
                 recipientUsername = "*",
-                title = "Logic Lab Update",
-                body = "New: Teams & Chat, Public/Private projects, Undo Delete, Profile Icons & Per-Account Themes!",
+                title = "Logic Lab Workspace Ready",
+                body = "Teams, chat, public/private project visibility, undo delete, and per-account appearance settings are enabled.",
                 type = NotificationType.UPDATE
             )
         }
@@ -1726,6 +1917,9 @@ class Store(private val ctx: Context) {
             }
         }
         saveNotifications(list)
+        if (recipientUsername != "*") {
+            postSystemNotificationIfAllowed(title, body)
+        }
     }
 
     private fun appendOrgActivityEntry(
@@ -1935,10 +2129,11 @@ class Store(private val ctx: Context) {
         name: String,
         description: String,
         customKey: String,
-        leaderUsername: String
+        leaderUsername: String,
+        ar: Boolean = false
     ): Pair<Team?, String?> {
         val cleanName = name.trim()
-        if (cleanName.isBlank()) return null to "Team name is required."
+        if (cleanName.isBlank()) return null to if (ar) "اسم الفريق مطلوب." else "Team name is required."
         val teams = getTeams().toMutableList()
         val rawKey = customKey.trim().uppercase().filter { it.isLetterOrDigit() }
         val finalKey = if (rawKey.isBlank()) {
@@ -1948,9 +2143,11 @@ class Store(private val ctx: Context) {
             } while (teams.any { it.inviteKey.equals(k, ignoreCase = true) })
             k
         } else {
-            if (rawKey.length < 3) return null to "Custom key must be at least 3 characters."
+            if (rawKey.length < 3) {
+                return null to if (ar) "المفتاح المخصص يجب أن يكون 3 أحرف على الأقل." else "Custom key must be at least 3 characters."
+            }
             if (teams.any { it.inviteKey.equals(rawKey, ignoreCase = true) }) {
-                return null to "Invite key '$rawKey' is already used by another team."
+                return null to if (ar) "مفتاح الدعوة '$rawKey' مستخدم بالفعل لفريق آخر." else "Invite key '$rawKey' is already used by another team."
             }
             rawKey
         }
@@ -1976,15 +2173,15 @@ class Store(private val ctx: Context) {
         return team to null
     }
 
-    fun joinTeamByKey(rawKey: String, username: String): Pair<Team?, String?> {
+    fun joinTeamByKey(rawKey: String, username: String, ar: Boolean = false): Pair<Team?, String?> {
         val cleanKey = rawKey.trim().uppercase()
-        if (cleanKey.isBlank()) return null to "Enter a team invite key."
+        if (cleanKey.isBlank()) return null to if (ar) "أدخل مفتاح دعوة الفريق." else "Enter a team invite key."
         val teams = getTeams().toMutableList()
         val idx = teams.indexOfFirst { it.inviteKey.equals(cleanKey, ignoreCase = true) }
-        if (idx < 0) return null to "No team found with invite key '$cleanKey'."
+        if (idx < 0) return null to if (ar) "لم يتم العثور على فريق بالمفتاح '$cleanKey'." else "No team found with invite key '$cleanKey'."
         val target = teams[idx]
         if (target.bannedUsers.any { it.equals(username, ignoreCase = true) }) {
-            return null to "You are banned from joining team '${target.name}'."
+            return null to if (ar) "تم حظرك من الانضمام إلى فريق '${target.name}'." else "You are banned from joining team '${target.name}'."
         }
         if (target.members.any { it.equals(username, ignoreCase = true) }) {
             return target to null
@@ -2013,10 +2210,10 @@ class Store(private val ctx: Context) {
         return updated to null
     }
 
-    fun updateTeamKey(teamId: String, customKey: String): Pair<Team?, String?> {
+    fun updateTeamKey(teamId: String, customKey: String, ar: Boolean = false): Pair<Team?, String?> {
         val teams = getTeams().toMutableList()
         val idx = teams.indexOfFirst { it.id == teamId }
-        if (idx < 0) return null to "Team not found."
+        if (idx < 0) return null to if (ar) "الفريق غير موجود." else "Team not found."
         val raw = customKey.trim().uppercase().filter { it.isLetterOrDigit() }
         val finalKey = if (raw.isBlank()) {
             var k: String
@@ -2025,9 +2222,11 @@ class Store(private val ctx: Context) {
             } while (teams.any { it.id != teamId && it.inviteKey.equals(k, ignoreCase = true) })
             k
         } else {
-            if (raw.length < 3) return null to "Custom key must be at least 3 characters."
+            if (raw.length < 3) {
+                return null to if (ar) "المفتاح المخصص يجب أن يكون 3 أحرف على الأقل." else "Custom key must be at least 3 characters."
+            }
             if (teams.any { it.id != teamId && it.inviteKey.equals(raw, ignoreCase = true) }) {
-                return null to "Invite key '$raw' is already in use."
+                return null to if (ar) "مفتاح الدعوة '$raw' مستخدم بالفعل." else "Invite key '$raw' is already in use."
             }
             raw
         }
@@ -2072,13 +2271,15 @@ class Store(private val ctx: Context) {
         return updated
     }
 
-    fun saveCustomTeamRole(teamId: String, roleName: String, colorHex: Long): Pair<Team?, String?> {
+    fun saveCustomTeamRole(teamId: String, roleName: String, colorHex: Long, ar: Boolean = false): Pair<Team?, String?> {
         val clean = roleName.trim()
-        if (clean.isBlank()) return null to "Role name cannot be empty."
-        if (clean.equals("Leader", ignoreCase = true)) return null to "'Leader' is reserved for the team creator."
+        if (clean.isBlank()) return null to if (ar) "لا يمكن أن يكون اسم الدور فارغاً." else "Role name cannot be empty."
+        if (clean.equals("Leader", ignoreCase = true)) {
+            return null to if (ar) "دور 'Leader' محجوز لمنشئ الفريق." else "'Leader' is reserved for the team creator."
+        }
         val teams = getTeams().toMutableList()
         val idx = teams.indexOfFirst { it.id == teamId }
-        if (idx < 0) return null to "Team not found."
+        if (idx < 0) return null to if (ar) "الفريق غير موجود." else "Team not found."
         val t = teams[idx]
         val list = t.customRoles.toMutableList()
         val existingIdx = list.indexOfFirst { it.name.equals(clean, ignoreCase = true) }
@@ -2242,30 +2443,64 @@ class Store(private val ctx: Context) {
     fun teamPublicProjects(team: Team): List<TeamPublicProject> =
         team.members.flatMap { member -> publicProjectsOf(member) }
 
+    private fun chatMediaDir(): java.io.File =
+        java.io.File(ctx.filesDir, "chat_media").apply { mkdirs() }
+
+    fun createChatImageFile(): java.io.File =
+        java.io.File(chatMediaDir(), "cam_${System.currentTimeMillis()}.jpg")
+
+    fun createChatAudioFile(): java.io.File =
+        java.io.File(chatMediaDir(), "voice_${System.currentTimeMillis()}.m4a")
+
+    fun saveChatImageFromUri(uri: Uri): String? = runCatching {
+        val dest = java.io.File(chatMediaDir(), "img_${System.currentTimeMillis()}.jpg")
+        ctx.contentResolver.openInputStream(uri)?.use { input ->
+            dest.outputStream().use { output -> input.copyTo(output) }
+        }
+        if (dest.exists() && dest.length() > 0L) dest.absolutePath else null
+    }.getOrNull()
+
     fun teamMessages(teamId: String): List<TeamMessage> {
         val raw = dsString("team_chat_$teamId", "[]") ?: "[]"
         val arr = JSONArray(raw)
         return List(arr.length()) { i ->
             val obj = arr.getJSONObject(i)
+            val mediaType = runCatching {
+                ChatMediaType.valueOf(obj.optString("type", ChatMediaType.TEXT.name))
+            }.getOrDefault(ChatMediaType.TEXT)
             TeamMessage(
                 id = obj.getString("id"),
                 senderUsername = obj.getString("sender"),
-                text = obj.getString("text"),
-                timestamp = obj.optLong("ts", System.currentTimeMillis())
+                text = obj.optString("text", ""),
+                timestamp = obj.optLong("ts", System.currentTimeMillis()),
+                mediaType = mediaType,
+                mediaPath = obj.optString("mediaPath", "").ifBlank { null },
+                durationSec = obj.optInt("durationSec", 0)
             )
         }
     }
 
-    fun sendTeamMessage(teamId: String, senderUsername: String, text: String) {
+    fun sendTeamMessage(
+        teamId: String,
+        senderUsername: String,
+        text: String,
+        mediaType: ChatMediaType = ChatMediaType.TEXT,
+        mediaPath: String? = null,
+        durationSec: Int = 0
+    ) {
         val clean = text.trim()
-        if (clean.isBlank()) return
+        if (mediaType == ChatMediaType.TEXT && clean.isBlank()) return
+        if (mediaType != ChatMediaType.TEXT && mediaPath.isNullOrBlank()) return
         val existing = teamMessages(teamId).toMutableList()
         existing.add(
             TeamMessage(
-                id = "m_${System.currentTimeMillis()}",
+                id = "m_${System.currentTimeMillis()}_${(100..999).random()}",
                 senderUsername = senderUsername,
                 text = clean,
-                timestamp = System.currentTimeMillis()
+                timestamp = System.currentTimeMillis(),
+                mediaType = mediaType,
+                mediaPath = mediaPath,
+                durationSec = durationSec
             )
         )
         val arr = JSONArray()
@@ -2275,16 +2510,300 @@ class Store(private val ctx: Context) {
                 put("sender", m.senderUsername)
                 put("text", m.text)
                 put("ts", m.timestamp)
+                put("type", m.mediaType.name)
+                put("mediaPath", m.mediaPath ?: "")
+                put("durationSec", m.durationSec)
             })
         }
         putString("team_chat_$teamId", arr.toString())
         val teamName = getTeams().firstOrNull { it.id == teamId }?.name ?: "Team"
+        val activitySummary = when (mediaType) {
+            ChatMediaType.IMAGE -> "$senderUsername sent an image."
+            ChatMediaType.VOICE -> "$senderUsername sent a voice note (${durationSec}s)."
+            ChatMediaType.TEXT -> "$senderUsername: \"${clean.take(80)}\""
+        }
         recordOrgUserActivity(
             actorUsername = senderUsername,
             title = "Team Chat in '$teamName'",
-            detail = "$senderUsername: \"${clean.take(80)}\"",
+            detail = activitySummary,
             type = NotificationType.TEAM
         )
+    }
+}
+
+fun extractLogicLabBlock(text: String): String? {
+    val norm = text.replace("\r\n", "\n")
+    val startFence = norm.indexOf("```logiclab")
+    if (startFence < 0) return null
+    val afterStart = norm.indexOf('\n', startFence)
+    if (afterStart < 0) return null
+    val endFence = norm.indexOf("```", afterStart + 1)
+    val body = if (endFence > afterStart) norm.substring(afterStart + 1, endFence) else norm.substring(afterStart + 1)
+    val trimmed = body.trim()
+    return trimmed.takeIf { it.isNotEmpty() }
+}
+
+fun isValidCircuitDocument(text: String?): Boolean {
+    if (text.isNullOrBlank()) return false
+    val candidate = extractLogicLabBlock(text) ?: text
+    return candidate.replace("\r\n", "\n").lineSequence().any { raw ->
+        val t = raw.trim()
+        t.startsWith("M|") || t.startsWith("N|")
+    }
+}
+
+fun formatCircuitMarkdown(projectName: String, rawNetlist: String, author: String = "User"): String {
+    val c = Circuit().apply {
+        load(rawNetlist)
+        settle()
+    }
+    val cleanTitle = projectName.ifBlank { "Untitled" }.replace("\r", " ").replace("\n", " ").trim()
+    val cleanAuthor = author.ifBlank { "Guest" }.replace("\r", " ").replace("\n", " ").trim()
+    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm 'UTC'", Locale.US).apply {
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+    val dateStr = fmt.format(Date())
+
+    fun fit(s: String, width: Int): String =
+        if (s.length >= width) s.take(width) else s + " ".repeat(width - s.length)
+
+    fun esc(s: String): String =
+        s.replace("\r", " ").replace("\n", " ").replace("|", "\\|").replace("`", "'").trim().ifBlank { "-" }
+
+    fun nodeDisplayName(node: Node): String {
+        val base = node.label.trim()
+        return if (base.isNotBlank()) "U${node.id} ($base)" else "U${node.id} (${node.kind.label})"
+    }
+
+    fun pinDesc(node: Node?, pinIdx: Int): String {
+        if (node == null) return "NC"
+        val ref = "U${node.id}"
+        return when {
+            node.kind.isIC -> when (pinIdx) {
+                6 -> "$ref.7(GND)"
+                13 -> "$ref.14(VCC)"
+                else -> "$ref.${pinIdx + 1}"
+            }
+            node.kind.isSource -> "$ref.${node.label.ifBlank { node.kind.label }}"
+            node.kind == Kind.BATTERY -> "$ref.${if (pinIdx == 0) "+" else "-"}"
+            node.kind == Kind.LAMP -> "$ref.${if (pinIdx == 0) "+" else "-"}"
+            else -> {
+                val pName = Dim.pinName(node.kind, pinIdx)
+                if (pName.isNotBlank()) "$ref.$pName" else "$ref.P${pinIdx + 1}"
+            }
+        }
+    }
+
+    fun pinHumanExplain(node: Node?, pinIdx: Int): String {
+        if (node == null) return "Unconnected"
+        val owner = nodeDisplayName(node)
+        return when {
+            node.kind.isIC -> {
+                when (pinIdx) {
+                    6 -> "$owner Pin 7 (GND 0V)"
+                    13 -> "$owner Pin 14 (VCC +5V)"
+                    else -> {
+                        val units = unitsOf(node)
+                        val unitIdx = units.indexOfFirst { u -> pinIdx in u.ins || pinIdx == u.out }
+                        val roleLabel = when {
+                            unitIdx >= 0 && units[unitIdx].out == pinIdx -> "Gate ${unitIdx + 1} Output"
+                            unitIdx >= 0 -> {
+                                val pos = units[unitIdx].ins.indexOf(pinIdx)
+                                "Gate ${unitIdx + 1} Input ${if (pos == 0) "A" else "B"}"
+                            }
+                            else -> "Pin ${pinIdx + 1}"
+                        }
+                        "$owner Pin ${pinIdx + 1} ($roleLabel)"
+                    }
+                }
+            }
+            node.kind.isSource -> "$owner Output"
+            node.kind == Kind.BATTERY -> "$owner ${if (pinIdx == 0) "+5V Positive" else "0V Negative"}"
+            node.kind == Kind.LAMP -> "$owner ${if (pinIdx == 0) "Anode (+)" else "Cathode (-)"}"
+            node.kind == Kind.RESISTOR -> "$owner Terminal ${pinIdx + 1}"
+            else -> {
+                val pName = Dim.pinName(node.kind, pinIdx)
+                if (pName.isNotBlank()) "$owner $pName" else "$owner Pin ${pinIdx + 1}"
+            }
+        }
+    }
+
+    fun componentRoleExplanation(n: Node): String = when (n.kind) {
+        Kind.SWITCH -> "Manual toggle switch; outputs HIGH (1) when ON or LOW (0) when OFF"
+        Kind.BUTTON -> "Momentary push button; outputs HIGH (1) while pressed"
+        Kind.CLOCK -> "Periodic clock pulse generator toggling between LOW (0) and HIGH (1)"
+        Kind.GND -> "Constant 0V / Logic LOW (0) ground reference"
+        Kind.BATTERY -> "DC voltage source (${formatValue(n.value)}V) powering Full-mode circuits"
+        Kind.RESISTOR -> "Current-limiting resistor (${formatValue(n.value)} Ohm) protecting LEDs/loads"
+        Kind.DIODE -> "PN junction diode conducting forward current above ~0.7V"
+        Kind.NPN -> "NPN bipolar transistor (Base-Emitter > 0.7V switches Collector-Emitter)"
+        Kind.PNP -> "PNP bipolar transistor conducting when Base is pulled ~0.7V below Emitter"
+        Kind.SPST -> "Single-pole switch controlling current/signal flow"
+        Kind.LAMP -> "Output indicator LED/Lamp; lights when driven safely above threshold"
+        Kind.HEX -> "7-segment hexadecimal display decoding 4-bit inputs (0-F)"
+        Kind.AND -> "7408 Quad 2-Input AND IC (output HIGH only when both inputs are HIGH)"
+        Kind.OR -> "7432 Quad 2-Input OR IC (output HIGH when at least one input is HIGH)"
+        Kind.NAND -> "7400 Quad 2-Input NAND IC (output LOW only when both inputs are HIGH)"
+        Kind.NOR -> "7402 Quad 2-Input NOR IC (output HIGH only when both inputs are LOW)"
+        Kind.XOR -> "7486 Quad 2-Input XOR IC (output HIGH when the two inputs differ)"
+        Kind.XNOR -> "74266 Quad 2-Input XNOR IC (output HIGH when both inputs match)"
+        Kind.NOT -> "7404 Hex Inverter IC (6 independent NOT gates inverting each input)"
+        Kind.BUF -> "7407 Hex Buffer IC (6 non-inverting drivers passing input to output)"
+    }
+
+    fun isIcWiredForPower(ic: Node): Boolean {
+        val hasVcc = c.wires.any { (it.a == ic.id && it.ap == 13) || (it.b == ic.id && it.bp == 13) }
+        val hasGnd = c.wires.any { (it.a == ic.id && it.ap == 6) || (it.b == ic.id && it.bp == 6) }
+        return hasVcc && hasGnd
+    }
+
+    val inputs = c.nodes.filter { it.kind.isSource || it.kind == Kind.SPST }
+    val icsAndGates = c.nodes.filter { it.kind.isIC }
+    val passivesAndPower = c.nodes.filter {
+        it.kind == Kind.RESISTOR || it.kind == Kind.BATTERY || it.kind == Kind.GND ||
+            it.kind == Kind.DIODE || it.kind == Kind.NPN || it.kind == Kind.PNP
+    }
+    val outputs = c.nodes.filter { it.kind == Kind.LAMP || it.kind == Kind.HEX }
+    val litLamps = outputs.count { it.kind == Kind.LAMP && it.lit }
+    val burntLamps = outputs.filter { it.kind == Kind.LAMP && it.burnt }
+    val unpoweredIcs = if (c.mode1 == Mode.FULL) icsAndGates.filter { !isIcWiredForPower(it) } else emptyList()
+    val conflictWires = c.wires.filter { it.conflict }
+    val canonicalNetlist = (if (rawNetlist.isNotBlank()) rawNetlist else c.serialize())
+        .replace("\r\n", "\n")
+        .trimEnd()
+
+    return buildString {
+        appendLine("<!-- LOGICLAB_CAD_REV:2 -->")
+        appendLine("# LOGICLAB SCHEMATIC // $cleanTitle")
+        appendLine()
+        appendLine("```text")
+        appendLine("+--------------------------------------------------------------+")
+        appendLine("| PROJECT  : ${fit(cleanTitle, 24)} MODE     : ${fit(c.mode1.name, 11)} |")
+        appendLine("| AUTHOR   : ${fit(cleanAuthor, 24)} ELEMENTS : ${fit(c.nodes.size.toString(), 11)} |")
+        appendLine("| SAVED    : ${fit(dateStr, 24)} NETS     : ${fit(c.wires.size.toString(), 11)} |")
+        appendLine("| FORMAT   : ${fit("CAD-MD/1.0 (.md)", 24)} ENGINE   : ${fit("74xx/MNA", 11)} |")
+        appendLine("+--------------------------------------------------------------+")
+        appendLine("```")
+        appendLine()
+        appendLine("## CIRCUIT OVERVIEW & EXPLANATION")
+        appendLine(
+            if (c.mode1 == Mode.FULL) {
+                "- **Simulation Mode (`FULL`)**: Physical 74xx DIP-14 TTL + DC electrical simulation. Each IC requires `+5V` on Pin 14 (`VCC`) and `0V` on Pin 7 (`GND`), and LEDs/lamps should be wired in series with a `330 Ohm` resistor to prevent overload."
+            } else {
+                "- **Simulation Mode (`NORMAL`)**: Ideal digital logic simulation. Signals are evaluated cleanly as `HIGH (1)` or `LOW (0)` without requiring external power supply rails."
+            }
+        )
+        appendLine(
+            "- **Design Summary**: Contains **${inputs.size}** input(s), **${icsAndGates.size}** logic IC(s), **${passivesAndPower.size}** power/passive part(s), and **${outputs.size}** output indicator(s) connected by **${c.wires.size}** wire(s)."
+        )
+        if (icsAndGates.isNotEmpty()) {
+            appendLine("- **Logic Elements Used**:")
+            icsAndGates.distinctBy { it.kind }.forEach { node ->
+                appendLine("  - **${node.kind.chip.ifBlank { node.kind.label }}**: ${componentRoleExplanation(node)}.")
+            }
+        }
+        val diagnostics = mutableListOf<String>()
+        if (outputs.any { it.kind == Kind.LAMP }) {
+            val totalLamps = outputs.count { it.kind == Kind.LAMP }
+            diagnostics += "$litLamps of $totalLamps output lamp(s) currently LIT"
+        }
+        outputs.filter { it.kind == Kind.HEX }.forEach { hx ->
+            diagnostics += "${nodeDisplayName(hx)} displays `0x${hx.hexVal.toString(16).uppercase()}`"
+        }
+        unpoweredIcs.forEach { ic ->
+            diagnostics += "WARNING: ${nodeDisplayName(ic)} is UNPOWERED in FULL mode (connect Pin 14 to +5V VCC and Pin 7 to 0V GND)"
+        }
+        burntLamps.forEach { lamp ->
+            diagnostics += "WARNING: ${nodeDisplayName(lamp)} is OVERLOADED (wire a 330 Ohm resistor in series to limit LED current)"
+        }
+        if (conflictWires.isNotEmpty()) {
+            diagnostics += "WARNING: ${conflictWires.size} wire(s) show a signal/overload conflict"
+        }
+        if (c.nodes.isEmpty()) {
+            diagnostics += "Empty schematic canvas (no components placed yet)"
+        } else if (unpoweredIcs.isEmpty() && burntLamps.isEmpty() && conflictWires.isEmpty()) {
+            diagnostics += "Electrical Check: OK (no unpowered ICs, overloads, or wire conflicts)"
+        }
+        appendLine("- **Live Status & Diagnostics**: ${diagnostics.joinToString("; ")}.")
+        appendLine()
+        appendLine("## BILL OF MATERIALS")
+        appendLine("Each row documents a component on the schematic, its package/value, current logic or electrical state, and functional role.")
+        appendLine()
+        appendLine("| # | ID | TYPE | PKG / VAL | POS (X,Y) | ROT | LABEL | STATE | EXPLANATION |")
+        appendLine("|---:|:--:|:-----|:----------|----------:|:---:|:------|:------|:------------|")
+        if (c.nodes.isEmpty()) {
+            appendLine("| - | - | EMPTY | - | - | - | - | - | No components placed |")
+        } else {
+            c.nodes.forEachIndexed { idx, n ->
+                val pkgOrVal = when {
+                    n.kind.isIC -> n.kind.chip
+                    n.kind == Kind.BATTERY -> "${formatValue(n.value)}V"
+                    n.kind == Kind.RESISTOR -> "${formatValue(n.value)}Ohm"
+                    else -> n.kind.group.uppercase()
+                }
+                val stateStr = when {
+                    n.kind.isSource || n.kind == Kind.SPST -> if (n.on) "HIGH(1)" else "LOW(0)"
+                    n.kind == Kind.LAMP -> if (n.burnt) "OVERLOAD" else if (n.lit) "LIT(1)" else "OFF(0)"
+                    n.kind == Kind.HEX -> "0x${n.hexVal.toString(16).uppercase()}"
+                    n.kind.isIC -> if (c.mode1 == Mode.FULL && !isIcWiredForPower(n)) "NO_PWR" else "${unitsOf(n).size}G"
+                    else -> "-"
+                }
+                appendLine(
+                    "| ${idx + 1} | `U${n.id}` | ${n.kind.name} | `$pkgOrVal` | `${n.x.toInt()}, ${n.y.toInt()}` | ${n.rot * 90}deg | ${esc(n.label)} | `$stateStr` | ${esc(componentRoleExplanation(n))} |"
+                )
+            }
+        }
+        appendLine()
+        appendLine("## NETLIST CONNECTIONS")
+        appendLine("Each row traces a physical/logical wire from source pin to target pin (`HIGH` = active ~5V / logic 1, `LOW` = 0V / logic 0, `CONFLICT` = fault).")
+        appendLine()
+        appendLine("| WIRE | SOURCE PIN | -> | TARGET PIN | SIGNAL | PATH EXPLANATION |")
+        appendLine("|-----:|:-----------|:--:|:-----------|:------:|:-----------------|")
+        if (c.wires.isEmpty()) {
+            appendLine("| - | - | -> | - | UNWIRED | No wires connected yet |")
+        } else {
+            c.wires.forEachIndexed { idx, w ->
+                val a = c.byId(w.a)
+                val b = c.byId(w.b)
+                val sig = when {
+                    w.conflict -> "CONFLICT"
+                    w.high -> "HIGH"
+                    else -> "LOW"
+                }
+                val pathDesc = "${pinHumanExplain(a, w.ap)} -> ${pinHumanExplain(b, w.bp)}"
+                appendLine("| ${idx + 1} | `${pinDesc(a, w.ap)}` | -> | `${pinDesc(b, w.bp)}` | `$sig` | ${esc(pathDesc)} |")
+            }
+        }
+
+        val inCount = c.nodes.count { it.kind.isSource || it.kind == Kind.SPST }
+        val outCount = c.nodes.count { it.kind == Kind.LAMP || it.kind == Kind.HEX }
+        if (inCount in 1..6 && outCount > 0) {
+            val tt = buildTruthTable(c, page = 0, pageSize = 64)
+            if (tt.error == null && tt.rows.isNotEmpty()) {
+                appendLine()
+                appendLine("## TRUTH TABLE SNAPSHOT")
+                appendLine("Simulated input-to-output mapping across **${tt.rows.size}** combinations (`1` = HIGH / LIT, `0` = LOW / OFF, `X` = unpowered or fault).")
+                appendLine()
+                appendLine("| ${tt.heads.joinToString(" | ") { esc(it) }} |")
+                appendLine("| ${tt.heads.joinToString(" | ") { ":---:" }} |")
+                tt.rows.forEach { r ->
+                    appendLine("| ${r.joinToString(" | ") { esc(it) }} |")
+                }
+            }
+        }
+
+        appendLine()
+        appendLine("> **Pin & Signal Legend**: `HIGH (1)` = Active / +5V | `LOW (0)` = Inactive / 0V | `VCC` = Pin 14 (+5V) | `GND` = Pin 7 (0V) | `NC` = Not Connected.")
+        appendLine()
+        appendLine("<details>")
+        appendLine("<summary>RAW CAD NETLIST DATA (USED BY LOGIC LAB TO RELOAD THIS FILE)</summary>")
+        appendLine()
+        appendLine("```logiclab")
+        append(canonicalNetlist)
+        appendLine()
+        appendLine("```")
+        appendLine()
+        appendLine("</details>")
     }
 }
 
@@ -2517,13 +3036,18 @@ fun buildDemo(c: Circuit, key: String) {
  * ============================================================ */
 @Immutable
 class TTResult(val error: String?, val heads: List<String>, val nIn: Int, val rows: List<List<String>>, val totalRows: Int = 0)
-fun buildTruthTable(c: Circuit, page: Int = 0, pageSize: Int = 64): TTResult {
+fun buildTruthTable(
+    c: Circuit,
+    page: Int = 0,
+    pageSize: Int = 64,
+    s: AppStrings = EnStrings
+): TTResult {
     val ins = c.nodes.filter { it.kind.isSource || it.kind == Kind.SPST }
     val outs = c.nodes.filter { it.kind == Kind.LAMP || it.kind == Kind.HEX }
     if (ins.isEmpty() || outs.isEmpty())
-        return TTResult("Add at least one input and one output (lamp or display).", emptyList(), 0, emptyList())
+        return TTResult(s.truthTableNeedIo, emptyList(), 0, emptyList())
     if (ins.size > 11)
-        return TTResult("Truth tables support up to 11 inputs. This circuit has ${ins.size}.", emptyList(), 0, emptyList())
+        return TTResult(s.truthTableMaxInputs(ins.size), emptyList(), 0, emptyList())
 
     val totalRows = 1 shl ins.size
     val startMask = (page * pageSize).coerceIn(0, totalRows)

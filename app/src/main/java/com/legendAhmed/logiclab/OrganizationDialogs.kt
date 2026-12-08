@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -54,7 +53,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -65,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import com.legendAhmed.logiclab.ui.theme.Danger
 import com.legendAhmed.logiclab.ui.theme.OnlineGreen
 import com.legendAhmed.logiclab.ui.theme.Pal
+import com.legendAhmed.logiclab.ui.theme.TechMonoFont
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -79,26 +78,28 @@ fun SwitchUserDialog(
     onSignInAnother: () -> Unit,
     onClose: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val accounts = remember { store.getUsers() }
     val orgsById = remember(accounts) { store.getOrganizations().associateBy { it.id } }
 
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = pal.card,
+        shape = RoundedCornerShape(8.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.SwitchAccount, contentDescription = null, tint = pal.primary)
                 Spacer(Modifier.width(8.dp))
                 Column {
-                    Text("Switch User", color = pal.ink, fontWeight = FontWeight.Bold)
-                    Text("Pick a saved account or sign in", color = pal.sub, fontSize = 12.sp)
+                    Text(s.switchUserTitle, color = pal.ink, fontWeight = FontWeight.Bold)
+                    Text(s.switchUserSub, color = pal.sub, fontSize = 12.sp)
                 }
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (accounts.isEmpty()) {
-                    Text("No saved accounts on this device yet.", color = pal.sub, fontSize = 13.sp)
+                    Text(s.noSavedAccounts, color = pal.sub, fontSize = 13.sp)
                 } else {
                     LazyColumn(
                         modifier = Modifier
@@ -110,17 +111,17 @@ fun SwitchUserDialog(
                             val isActive = acct.username.equals(currentUsername, ignoreCase = true)
                             val org = acct.organizationId?.let { orgsById[it] }
                             val subtitle = buildString {
-                                append(if (acct.role == UserRole.ORGANIZATION) "Organization Owner" else acct.customRoleTitle.ifBlank { "User" })
-                                if (org != null) append(" • ${org.name}")
+                                append(if (acct.role == UserRole.ORGANIZATION) s.roleOrgOwner else acct.customRoleTitle.ifBlank { s.roleUser })
+                                if (org != null) append(" | ${org.name}")
                                 if (acct.email.isNotBlank()) append("\n${acct.email}")
                             }
-                            val shape = RoundedCornerShape(14.dp)
+                            val shape = RoundedCornerShape(6.dp)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(shape)
                                     .background(if (isActive) pal.primary.copy(alpha = 0.12f) else pal.bg)
-                                    .border(1.5.dp, if (isActive) pal.primary else pal.grid, shape)
+                                    .border(1.dp, if (isActive) pal.primary else pal.border, shape)
                                     .clickable {
                                         if (!isActive) onSwitchAccount(acct.username)
                                         else onClose()
@@ -141,7 +142,7 @@ fun SwitchUserDialog(
                                     Text(subtitle, color = pal.sub, fontSize = 11.sp, lineHeight = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 }
                                 if (isActive) {
-                                    Icon(Icons.Default.CheckCircle, contentDescription = "Active", tint = OnlineGreen, modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Default.CheckCircle, contentDescription = null, tint = OnlineGreen, modifier = Modifier.size(20.dp))
                                 }
                             }
                         }
@@ -151,17 +152,17 @@ fun SwitchUserDialog(
                 OutlinedButton(
                     onClick = onSignInAnother,
                     border = BorderStroke(1.dp, pal.primary),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.fillMaxWidth().testTag("switch_user_login_option")
                 ) {
                     Icon(Icons.Default.Login, contentDescription = null, tint = pal.primary, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Sign in with another account", color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(s.signInAnotherAccount, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onClose) { Text("Close", color = pal.primary) }
+            TextButton(onClick = onClose) { Text(s.close, color = pal.primary) }
         }
     )
 }
@@ -176,6 +177,7 @@ fun OrganizationOwnerDialog(
     onMembersUpdated: () -> Unit,
     onClose: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val org = remember(ownerAccount.organizationId) { store.organizationById(ownerAccount.organizationId) }
     var members by remember {
         mutableStateOf(
@@ -199,17 +201,19 @@ fun OrganizationOwnerDialog(
         onMembersUpdated()
     }
 
+    val controlShape = RoundedCornerShape(6.dp)
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = pal.card,
+        shape = RoundedCornerShape(8.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Business, contentDescription = null, tint = pal.primary)
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Organization Control", color = pal.ink, fontWeight = FontWeight.Bold)
+                    Text(s.orgControlTitle, color = pal.ink, fontWeight = FontWeight.Bold)
                     Text(
-                        org?.name ?: "Manage all member accounts & permissions",
+                        org?.name ?: s.manageMembersSub,
                         color = pal.sub,
                         fontSize = 12.sp
                     )
@@ -222,30 +226,30 @@ fun OrganizationOwnerDialog(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(controlShape)
                             .background(pal.bg)
-                            .border(1.dp, pal.grid, RoundedCornerShape(14.dp))
+                            .border(1.dp, pal.border, controlShape)
                             .padding(10.dp)
                     ) {
-                        Text("${org.department} • ${org.contact}", color = pal.sub, fontSize = 11.sp)
+                        Text("${org.department} | ${org.contact}", color = pal.sub, fontSize = 11.sp)
                         Spacer(Modifier.height(4.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "Key: ${org.licenseKey}",
+                                "${s.inviteKeyOnlyLabel}: ${org.licenseKey}",
                                 color = pal.primary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = TechMonoFont,
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(
                                 onClick = { onCopyKey(org.licenseKey) },
                                 modifier = Modifier.size(32.dp)
                             ) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy Org Key", tint = pal.primary, modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.ContentCopy, contentDescription = s.copy, tint = pal.primary, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -258,22 +262,22 @@ fun OrganizationOwnerDialog(
                     Button(
                         onClick = { addingNewMember = true },
                         colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = controlShape,
                         modifier = Modifier.weight(1f).testTag("org_add_member_button")
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Add Member", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(s.addMemberBtn, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                     OutlinedButton(
                         onClick = { showAnnouncementDialog = true },
-                        border = BorderStroke(1.dp, pal.secondary),
-                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, pal.border),
+                        shape = controlShape,
                         modifier = Modifier.weight(1f).testTag("org_send_announcement_button")
                     ) {
-                        Icon(Icons.Default.Campaign, contentDescription = null, tint = pal.secondary, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Campaign, contentDescription = null, tint = pal.primary, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Announce", color = pal.secondary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(s.announceBtn, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     }
                 }
 
@@ -281,8 +285,8 @@ fun OrganizationOwnerDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Pill("Members (${members.size})", panelTab == 0, pal, Modifier.weight(1f)) { panelTab = 0 }
-                    Pill("Activity (${activities.size})", panelTab == 1, pal, Modifier.weight(1f)) {
+                    Pill(s.orgMembersTab(members.size), panelTab == 0, pal, Modifier.weight(1f)) { panelTab = 0 }
+                    Pill(s.orgActivityTab(activities.size), panelTab == 1, pal, Modifier.weight(1f)) {
                         activities = if (org != null) store.orgActivities(org.id) else emptyList()
                         panelTab = 1
                     }
@@ -291,7 +295,7 @@ fun OrganizationOwnerDialog(
                 if (panelTab == 0) {
                     if (members.isEmpty()) {
                         Text(
-                            "No employee accounts yet. Tap 'Add Member' to create one.",
+                            s.noOrgMembersYet,
                             color = pal.sub,
                             fontSize = 12.5.sp
                         )
@@ -303,7 +307,6 @@ fun OrganizationOwnerDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(members, key = { it.username }) { m ->
-                                val shape = RoundedCornerShape(14.dp)
                                 val p = m.permissions
                                 val enabledCount = (if (p.canCreateProject) 1 else 0) +
                                     (if (p.canDeleteProject) 1 else 0) +
@@ -314,16 +317,16 @@ fun OrganizationOwnerDialog(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(shape)
+                                        .clip(controlShape)
                                         .background(pal.bg)
-                                        .border(1.dp, pal.grid, shape)
+                                        .border(1.dp, pal.border, controlShape)
                                         .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(Modifier.weight(1f)) {
                                         Text(m.username, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                         Text(
-                                            "${m.customRoleTitle.ifBlank { "Member" }} • Age ${m.age} • $enabledCount/6 perms",
+                                            s.memberLineStats(m.customRoleTitle.ifBlank { s.roleUser }, m.age, enabledCount),
                                             color = pal.primary,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.SemiBold
@@ -333,13 +336,13 @@ fun OrganizationOwnerDialog(
                                         }
                                     }
                                     IconButton(onClick = { editingMember = m }) {
-                                        Icon(Icons.Default.Edit, contentDescription = "Edit ${m.username}", tint = pal.primary, modifier = Modifier.size(19.dp))
+                                        Icon(Icons.Default.Edit, contentDescription = s.edit, tint = pal.primary, modifier = Modifier.size(19.dp))
                                     }
                                     IconButton(onClick = {
                                         store.deleteOrganizationMember(m.username)
                                         refreshMembers()
                                     }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Delete ${m.username}", tint = Danger, modifier = Modifier.size(19.dp))
+                                        Icon(Icons.Default.Delete, contentDescription = s.delete, tint = Danger, modifier = Modifier.size(19.dp))
                                     }
                                 }
                             }
@@ -348,7 +351,7 @@ fun OrganizationOwnerDialog(
                 } else {
                     if (activities.isEmpty()) {
                         Text(
-                            "No activity recorded yet for users in this organization. Sign-ins, projects, team chats, role changes, and alerts appear here automatically.",
+                            s.noOrgActivityYet,
                             color = pal.sub,
                             fontSize = 12.5.sp
                         )
@@ -363,7 +366,7 @@ fun OrganizationOwnerDialog(
                                     activities = emptyList()
                                 }
                             }) {
-                                Text("Clear Log", color = Danger, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                Text(s.clearLogBtn, color = Danger, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                         LazyColumn(
@@ -380,21 +383,20 @@ fun OrganizationOwnerDialog(
                                     NotificationType.TEAM -> Icons.Default.Groups
                                     NotificationType.SYSTEM -> Icons.Default.Notifications
                                 }
-                                val shape = RoundedCornerShape(14.dp)
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(shape)
+                                        .clip(controlShape)
                                         .background(pal.bg)
-                                        .border(1.dp, pal.grid, shape)
+                                        .border(1.dp, pal.border, controlShape)
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
                                     Box(
                                         modifier = Modifier
                                             .size(30.dp)
-                                            .clip(CircleShape)
-                                            .background(pal.brand),
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(pal.primary),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
@@ -411,7 +413,8 @@ fun OrganizationOwnerDialog(
                                             Text(
                                                 timeFmt.format(Date(act.timestamp)),
                                                 color = pal.sub,
-                                                fontSize = 10.sp
+                                                fontSize = 10.sp,
+                                                fontFamily = TechMonoFont
                                             )
                                         }
                                         Text(act.title, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
@@ -425,13 +428,13 @@ fun OrganizationOwnerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onClose) { Text("Done", color = pal.primary) }
+            TextButton(onClick = onClose) { Text(s.done, color = pal.primary) }
         }
     )
 
     editingMember?.let { member ->
         MemberEditorDialog(
-            title = "Edit ${member.username}",
+            title = s.editMemberTitle(member.username),
             initialUsername = member.username,
             initialEmail = member.email,
             initialPassword = member.password,
@@ -447,7 +450,8 @@ fun OrganizationOwnerDialog(
                     password = pass,
                     age = age,
                     customRoleTitle = roleTitle,
-                    permissions = perms
+                    permissions = perms,
+                    ar = s.isArabic
                 )
                 if (err == null) {
                     editingMember = null
@@ -464,7 +468,7 @@ fun OrganizationOwnerDialog(
         val num = suggested.removePrefix("Emp#")
         val slug = org?.name?.lowercase()?.filter { it.isLetterOrDigit() }?.ifBlank { "org" }?.take(10) ?: "org"
         MemberEditorDialog(
-            title = "Add Organization Member",
+            title = s.addOrgMemberTitle,
             initialUsername = suggested,
             initialEmail = "emp$num@$slug.org",
             initialPassword = "emp${num}123",
@@ -480,7 +484,8 @@ fun OrganizationOwnerDialog(
                     password = pass,
                     age = age,
                     customRoleTitle = roleTitle,
-                    permissions = perms
+                    permissions = perms,
+                    ar = s.isArabic
                 )
                 if (err == null) {
                     store.pushNotification(
@@ -504,26 +509,29 @@ fun OrganizationOwnerDialog(
         AlertDialog(
             onDismissRequest = { showAnnouncementDialog = false },
             containerColor = pal.card,
-            title = { Text("Organization Announcement", color = pal.ink, fontWeight = FontWeight.Bold) },
+            shape = RoundedCornerShape(8.dp),
+            title = { Text(s.orgAnnouncementTitle, color = pal.ink, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Send a notification to all ${members.size} organization members:",
+                        s.sendAnnToMembers(members.size),
                         color = pal.sub,
                         fontSize = 12.sp
                     )
                     OutlinedTextField(
                         value = annTitle,
                         onValueChange = { annTitle = it },
-                        label = { Text("Announcement Title") },
+                        label = { Text(s.annTitleLabel) },
                         singleLine = true,
+                        shape = RoundedCornerShape(6.dp),
                         modifier = Modifier.fillMaxWidth().testTag("org_announcement_title_input")
                     )
                     OutlinedTextField(
                         value = annBody,
                         onValueChange = { annBody = it },
-                        label = { Text("Message") },
+                        label = { Text(s.annMessageLabel) },
                         minLines = 2,
+                        shape = RoundedCornerShape(6.dp),
                         modifier = Modifier.fillMaxWidth().testTag("org_announcement_body_input")
                     )
                 }
@@ -532,7 +540,7 @@ fun OrganizationOwnerDialog(
                 TextButton(
                     onClick = {
                         if (annTitle.isNotBlank() || annBody.isNotBlank()) {
-                            val title = annTitle.trim().ifBlank { org?.name ?: "Organization Announcement" }
+                            val title = annTitle.trim().ifBlank { org?.name ?: s.orgAnnouncementTitle }
                             val body = annBody.trim().ifBlank { title }
                             val recipients = (members.map { it.username } + ownerAccount.username).distinct()
                             recipients.forEach { recipient ->
@@ -549,11 +557,11 @@ fun OrganizationOwnerDialog(
                     },
                     modifier = Modifier.testTag("confirm_org_announcement_button")
                 ) {
-                    Text("Send", color = pal.primary, fontWeight = FontWeight.Bold)
+                    Text(s.send, color = pal.primary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAnnouncementDialog = false }) { Text("Cancel", color = pal.sub) }
+                TextButton(onClick = { showAnnouncementDialog = false }) { Text(s.cancel, color = pal.sub) }
             }
         )
     }
@@ -572,6 +580,7 @@ private fun MemberEditorDialog(
     onSave: (String, String, String, Int, String, UserPermissions) -> String?,
     onDismiss: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     var username by remember { mutableStateOf(initialUsername) }
     var email by remember { mutableStateOf(initialEmail) }
     var password by remember { mutableStateOf(initialPassword) }
@@ -580,10 +589,12 @@ private fun MemberEditorDialog(
     var roleTitle by remember { mutableStateOf(initialRoleTitle) }
     var perms by remember { mutableStateOf(initialPermissions) }
     var error by remember { mutableStateOf<String?>(null) }
+    val fieldShape = RoundedCornerShape(6.dp)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = pal.card,
+        shape = RoundedCornerShape(8.dp),
         title = { Text(title, color = pal.ink, fontWeight = FontWeight.Bold) },
         text = {
             LazyColumn(
@@ -596,8 +607,9 @@ private fun MemberEditorDialog(
                     OutlinedTextField(
                         value = username,
                         onValueChange = { username = it; error = null },
-                        label = { Text("Username") },
+                        label = { Text(s.usernameLabel) },
                         singleLine = true,
+                        shape = fieldShape,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -605,8 +617,9 @@ private fun MemberEditorDialog(
                     OutlinedTextField(
                         value = roleTitle,
                         onValueChange = { roleTitle = it },
-                        label = { Text("Role Title (e.g. Engineer, Tester)") },
+                        label = { Text(s.roleTitleHint) },
                         singleLine = true,
+                        shape = fieldShape,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -614,8 +627,9 @@ private fun MemberEditorDialog(
                     OutlinedTextField(
                         value = email,
                         onValueChange = { email = it; error = null },
-                        label = { Text("Email") },
+                        label = { Text(s.emailAddress) },
                         singleLine = true,
+                        shape = fieldShape,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -624,12 +638,13 @@ private fun MemberEditorDialog(
                     OutlinedTextField(
                         value = password,
                         onValueChange = { password = it; error = null },
-                        label = { Text("Password") },
+                        label = { Text(s.passwordLabel) },
                         singleLine = true,
+                        shape = fieldShape,
                         visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             TextButton(onClick = { showPass = !showPass }) {
-                                Text(if (showPass) "Hide" else "Show", color = pal.primary, fontSize = 11.sp)
+                                Text(if (showPass) s.hide else s.show, color = pal.primary, fontSize = 11.sp)
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
@@ -639,8 +654,9 @@ private fun MemberEditorDialog(
                     OutlinedTextField(
                         value = ageText,
                         onValueChange = { v -> ageText = v.filter { it.isDigit() }.take(3) },
-                        label = { Text("Age") },
+                        label = { Text(s.ageLabel) },
                         singleLine = true,
+                        shape = fieldShape,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -652,26 +668,26 @@ private fun MemberEditorDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Permissions", color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(s.permissionsLabel, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Row {
                             TextButton(onClick = { perms = UserPermissions() }) {
-                                Text("Allow All", color = pal.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(s.allowAllBtn, color = pal.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                             TextButton(onClick = {
                                 perms = UserPermissions(false, false, false, false, false, false)
                             }) {
-                                Text("Lock All", color = Danger, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(s.lockAllBtn, color = Danger, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
                 item {
-                    PermSwitchItem("Create Projects", perms.canCreateProject) { perms = perms.copy(canCreateProject = it) }
-                    PermSwitchItem("Delete Projects", perms.canDeleteProject) { perms = perms.copy(canDeleteProject = it) }
-                    PermSwitchItem("Edit Canvas & Wire", perms.canEditCircuit) { perms = perms.copy(canEditCircuit = it) }
-                    PermSwitchItem("Full Analog Mode", perms.canUseFullMode) { perms = perms.copy(canUseFullMode = it) }
-                    PermSwitchItem("Export / Share", perms.canShareExport) { perms = perms.copy(canShareExport = it) }
-                    PermSwitchItem("Import Projects", perms.canImport) { perms = perms.copy(canImport = it) }
+                    PermSwitchItem(s.permCreateProjects, perms.canCreateProject) { perms = perms.copy(canCreateProject = it) }
+                    PermSwitchItem(s.permDeleteProjects, perms.canDeleteProject) { perms = perms.copy(canDeleteProject = it) }
+                    PermSwitchItem(s.permEditCanvas, perms.canEditCircuit) { perms = perms.copy(canEditCircuit = it) }
+                    PermSwitchItem(s.permFullAnalog, perms.canUseFullMode) { perms = perms.copy(canUseFullMode = it) }
+                    PermSwitchItem(s.permExportShare, perms.canShareExport) { perms = perms.copy(canShareExport = it) }
+                    PermSwitchItem(s.permImportProjects, perms.canImport) { perms = perms.copy(canImport = it) }
                 }
                 if (error != null) {
                     item { Text(error!!, color = Danger, fontSize = 12.sp) }
@@ -684,11 +700,11 @@ private fun MemberEditorDialog(
                 val err = onSave(username, email, password, parsedAge, roleTitle, perms)
                 if (err != null) error = err
             }) {
-                Text("Save", color = pal.primary, fontWeight = FontWeight.Bold)
+                Text(s.save, color = pal.primary, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = pal.sub) }
+            TextButton(onClick = onDismiss) { Text(s.cancel, color = pal.sub) }
         }
     )
 }

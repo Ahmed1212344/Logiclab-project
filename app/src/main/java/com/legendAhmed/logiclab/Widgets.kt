@@ -6,21 +6,12 @@ import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,21 +30,29 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Login
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.UploadFile
@@ -68,36 +67,42 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.legendAhmed.logiclab.ui.theme.AppPalette
 import com.legendAhmed.logiclab.ui.theme.Danger
 import com.legendAhmed.logiclab.ui.theme.OnlineGreen
 import com.legendAhmed.logiclab.ui.theme.Pal
+import com.legendAhmed.logiclab.ui.theme.TechMonoFont
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.delay
+import kotlin.math.max
 
 private val avatarBitmapCache = LruCache<String, ImageBitmap>(24)
 private val PRESET_AVATAR_ICONS = listOf("🧑‍🎓", "👨‍💻", "👩‍💻", "⚡", "🔌", "🤖", "🧠", "🛰️", "🔧", "🏢", "🦊", "🚀")
@@ -109,7 +114,7 @@ fun UserAvatar(
     avatarIcon: String = "",
     avatarPhotoPath: String? = null,
     pal: Pal,
-    size: Dp = 42.dp
+    size: Dp = 40.dp
 ) {
     val bmp = remember(avatarPhotoPath) {
         avatarPhotoPath?.let { path ->
@@ -118,13 +123,13 @@ fun UserAvatar(
             }.getOrNull()
         }
     }
-    val emoji = avatarIcon.ifBlank { if (role == UserRole.ORGANIZATION) "🏢" else "🧑‍🎓" }
+    val shape = RoundedCornerShape(6.dp)
     Box(
         modifier = Modifier
             .size(size)
-            .clip(CircleShape)
+            .clip(shape)
             .background(pal.bg)
-            .border(1.5.dp, pal.low.copy(alpha = 0.6f), CircleShape),
+            .border(1.dp, pal.border, shape),
         contentAlignment = Alignment.Center
     ) {
         if (bmp != null) {
@@ -134,8 +139,15 @@ fun UserAvatar(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+        } else if (avatarIcon.isNotBlank()) {
+            Text(avatarIcon, fontSize = (size.value * 0.48f).sp)
         } else {
-            Text(emoji, fontSize = (size.value * 0.48f).sp)
+            Icon(
+                imageVector = if (role == UserRole.ORGANIZATION) Icons.Default.Business else Icons.Default.Person,
+                contentDescription = "Profile icon",
+                tint = pal.primary,
+                modifier = Modifier.size(size * 0.56f)
+            )
         }
     }
 }
@@ -151,66 +163,63 @@ fun UserProfileHeader(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val roleLabel = when {
-        role == UserRole.ORGANIZATION -> "Organization • Owner"
+        role == UserRole.ORGANIZATION -> s.roleOrgOwner
         customRoleTitle.isNotBlank() && customRoleTitle != "Standard" -> customRoleTitle
-        else -> "User"
+        else -> s.roleUser
     }
-    val shape = RoundedCornerShape(28.dp)
+    val shape = RoundedCornerShape(6.dp)
 
     Row(
         modifier = modifier
             .clip(shape)
-            .background(pal.card.copy(alpha = 0.95f))
-            .border(1.dp, pal.grid, shape)
+            .background(pal.card)
+            .border(1.dp, pal.border, shape)
             .clickable(onClick = onClick)
-            .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp)
+            .padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
             .testTag("user_profile_header"),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(horizontalAlignment = Alignment.End) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("👋", fontSize = 15.sp)
-                Spacer(Modifier.width(5.dp))
-                Text(
-                    text = "أهلاً، $username",
-                    color = pal.ink,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = "أهلاً 👋 $username",
+                color = pal.ink,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             Text(
                 text = roleLabel,
                 color = pal.sub,
-                fontSize = 11.sp,
+                fontSize = 10.5.sp,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.width(10.dp))
-        Box(modifier = Modifier.size(42.dp)) {
+        Spacer(Modifier.width(8.dp))
+        Box(modifier = Modifier.size(36.dp)) {
             UserAvatar(
                 role = role,
                 avatarIcon = avatarIcon,
                 avatarPhotoPath = avatarPhotoPath,
                 pal = pal,
-                size = 42.dp
+                size = 36.dp
             )
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .offset(x = (-1).dp, y = (-1).dp)
-                    .size(12.dp)
-                    .clip(CircleShape)
+                    .offset(x = (-2).dp, y = 2.dp)
+                    .size(10.dp)
+                    .clip(RoundedCornerShape(3.dp))
                     .background(pal.card)
-                    .padding(2.dp)
+                    .padding(1.5.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(2.dp))
                         .background(OnlineGreen)
                 )
             }
@@ -232,41 +241,44 @@ fun ProfileIconPickerDialog(
     onResetPhoto: () -> Unit,
     onClose: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         if (uri != null) onPickPhoto(uri)
     }
+    val shape = RoundedCornerShape(6.dp)
 
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = pal.card,
+        shape = RoundedCornerShape(8.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                UserAvatar(role, currentIcon, currentPhotoPath, pal, size = 44.dp)
+                UserAvatar(role, currentIcon, currentPhotoPath, pal, size = 42.dp)
                 Spacer(Modifier.width(10.dp))
                 Column {
-                    Text("Profile Icon", color = pal.ink, fontWeight = FontWeight.Bold)
-                    Text("Customize $username's icon or photo", color = pal.sub, fontSize = 12.sp)
+                    Text(s.profileIconTitle, color = pal.ink, fontWeight = FontWeight.Bold)
+                    Text(s.customizeAvatarSub(username), color = pal.sub, fontSize = 12.sp)
                 }
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Choose an icon", color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(s.chooseIconLabel, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     PRESET_AVATAR_ICONS.forEach { icon ->
-                        val picked = currentPhotoPath == null && (currentIcon == icon || (currentIcon.isBlank() && icon == if (role == UserRole.ORGANIZATION) "🏢" else "🧑‍🎓"))
+                        val picked = currentPhotoPath == null && currentIcon == icon
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
-                                .clip(CircleShape)
+                                .clip(shape)
                                 .background(if (picked) pal.primary.copy(alpha = 0.16f) else pal.bg)
-                                .border(1.5.dp, if (picked) pal.primary else pal.grid, CircleShape)
+                                .border(1.dp, if (picked) pal.primary else pal.border, shape)
                                 .clickable { onSelectIcon(icon) },
                             contentAlignment = Alignment.Center
                         ) {
@@ -275,7 +287,7 @@ fun ProfileIconPickerDialog(
                     }
                 }
 
-                HorizontalDivider(color = pal.grid)
+                HorizontalDivider(color = pal.border)
                 Button(
                     onClick = {
                         photoPickerLauncher.launch(
@@ -283,27 +295,30 @@ fun ProfileIconPickerDialog(
                         )
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
-                    shape = RoundedCornerShape(12.dp),
+                    shape = shape,
                     modifier = Modifier.fillMaxWidth().testTag("pick_profile_photo_button")
                 ) {
                     Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Pick Photo from Gallery", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(s.pickPhotoGallery, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
-                if (currentPhotoPath != null) {
+                if (currentPhotoPath != null || currentIcon.isNotBlank()) {
                     OutlinedButton(
-                        onClick = onResetPhoto,
-                        border = BorderStroke(1.dp, pal.sub),
-                        shape = RoundedCornerShape(12.dp),
+                        onClick = {
+                            onResetPhoto()
+                            onSelectIcon("")
+                        },
+                        border = BorderStroke(1.dp, pal.border),
+                        shape = shape,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Use Icon Instead of Photo", color = pal.ink, fontSize = 12.sp)
+                        Text(s.resetDefaultIcon, color = pal.ink, fontSize = 12.sp)
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onClose) { Text("Done", color = pal.primary) }
+            TextButton(onClick = onClose) { Text(s.done, color = pal.primary) }
         }
     )
 }
@@ -313,62 +328,93 @@ fun ProfileIconPickerDialog(
 fun NotificationsDialog(
     notifications: List<AppNotification>,
     pal: Pal,
+    notifPermissionGranted: Boolean = true,
+    onRequestNotificationPermission: () -> Unit = {},
     onMarkAllRead: () -> Unit,
     onClearAll: () -> Unit,
     onClose: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val formatter = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
 
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = pal.card,
+        shape = RoundedCornerShape(8.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Notifications, contentDescription = null, tint = pal.primary)
                 Spacer(Modifier.width(8.dp))
-                Text("Notifications", color = pal.ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text(s.notificationsTitle, color = pal.ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                 if (notifications.any { !it.read }) {
                     TextButton(onClick = onMarkAllRead) {
-                        Text("Mark Read", color = pal.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(s.markRead, color = pal.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         },
         text = {
-            if (notifications.isEmpty()) {
-                Text(
-                    "No notifications yet. App updates, organization announcements, and invite codes appear here.",
-                    color = pal.sub,
-                    fontSize = 13.sp
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(notifications, key = { it.id }) { n ->
-                        val icon = when (n.type) {
-                            NotificationType.UPDATE -> Icons.Default.SystemUpdate
-                            NotificationType.ANNOUNCEMENT -> Icons.Default.Campaign
-                            NotificationType.INVITE -> Icons.Default.Key
-                            NotificationType.TEAM -> Icons.Default.Groups
-                            NotificationType.SYSTEM -> Icons.Default.Notifications
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!notifPermissionGranted) {
+                    val bannerShape = RoundedCornerShape(6.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(bannerShape)
+                            .background(pal.bg)
+                            .border(1.dp, pal.primary, bannerShape)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(s.notifPermTitle, color = pal.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(s.notifPermOffSub, color = pal.sub, fontSize = 10.5.sp)
                         }
-                        val shape = RoundedCornerShape(14.dp)
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onRequestNotificationPermission,
+                            colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
+                            shape = bannerShape,
+                            modifier = Modifier.testTag("notif_dialog_allow_button")
+                        ) {
+                            Text(s.allowBtn, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+                if (notifications.isEmpty()) {
+                    Text(
+                        s.noNotificationsYet,
+                        color = pal.sub,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(notifications, key = { it.id }) { n ->
+                            val icon = when (n.type) {
+                                NotificationType.UPDATE -> Icons.Default.SystemUpdate
+                                NotificationType.ANNOUNCEMENT -> Icons.Default.Campaign
+                                NotificationType.INVITE -> Icons.Default.Key
+                                NotificationType.TEAM -> Icons.Default.Groups
+                                NotificationType.SYSTEM -> Icons.Default.Notifications
+                            }
+                        val shape = RoundedCornerShape(6.dp)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(shape)
                                 .background(if (!n.read) pal.primary.copy(alpha = 0.09f) else pal.bg)
-                                .border(1.dp, if (!n.read) pal.primary.copy(alpha = 0.5f) else pal.grid, shape)
+                                .border(1.dp, if (!n.read) pal.primary else pal.border, shape)
                                 .padding(12.dp),
                             verticalAlignment = Alignment.Top
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(pal.brand),
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(pal.primary),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
@@ -378,26 +424,32 @@ fun NotificationsDialog(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(n.title, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
                                     if (!n.read) {
-                                        Box(Modifier.size(8.dp).clip(CircleShape).background(pal.primary))
+                                        Box(Modifier.size(8.dp).clip(RoundedCornerShape(2.dp)).background(pal.primary))
                                     }
                                 }
                                 Spacer(Modifier.height(2.dp))
                                 Text(n.body, color = pal.sub, fontSize = 12.sp, lineHeight = 16.sp)
                                 Spacer(Modifier.height(4.dp))
-                                Text(formatter.format(Date(n.timestamp)), color = pal.sub.copy(alpha = 0.8f), fontSize = 10.sp)
+                                Text(
+                                    formatter.format(Date(n.timestamp)),
+                                    color = pal.sub.copy(alpha = 0.8f),
+                                    fontSize = 10.sp,
+                                    fontFamily = TechMonoFont
+                                )
                             }
                         }
                     }
                 }
             }
+            }
         },
         dismissButton = {
             if (notifications.isNotEmpty()) {
-                TextButton(onClick = onClearAll) { Text("Clear All", color = Danger) }
+                TextButton(onClick = onClearAll) { Text(s.clearAll, color = Danger) }
             }
         },
         confirmButton = {
-            TextButton(onClick = onClose) { Text("Close", color = pal.primary) }
+            TextButton(onClick = onClose) { Text(s.close, color = pal.primary) }
         }
     )
 }
@@ -410,32 +462,57 @@ fun SettingsDialog(
     isLoggedIn: Boolean,
     dark: Boolean,
     showGrid: Boolean,
+    followSystem: Boolean,
+    selectedLanguage: AppLanguage,
     selectedPalette: AppPalette,
     storageMode: StorageMode,
     externalFolderName: String,
+    fileSaveAuthorized: Boolean = false,
+    hasExternalFolderPerm: Boolean = false,
+    notifPermissionGranted: Boolean = false,
+    cameraPermissionGranted: Boolean = false,
+    micPermissionGranted: Boolean = false,
+    skipFileRec: Boolean = false,
+    skipNotifRec: Boolean = false,
+    skipCameraRec: Boolean = false,
+    skipMicRec: Boolean = false,
     pal: Pal,
     onToggleDark: (Boolean) -> Unit,
     onToggleGrid: (Boolean) -> Unit,
+    onToggleFollowSystem: (Boolean) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
     onSelectPalette: (AppPalette) -> Unit,
     onSelectStorageMode: (StorageMode) -> Unit,
     onPickExternalFolder: () -> Unit,
+    onAuthorizeFileAccess: () -> Unit = {},
+    onRevokeFileAccess: () -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
+    onRequestCameraPermission: () -> Unit = {},
+    onRequestMicrophonePermission: () -> Unit = {},
+    onSkipRecommendation: (SecurityRecommendation) -> Unit = {},
     onOpenAvatarPicker: () -> Unit = {},
     onOpenOrganizationPanel: () -> Unit,
     onSwitchUser: () -> Unit,
+    onSignIn: () -> Unit = {},
     onOpenTerms: () -> Unit,
     onOpenCredits: () -> Unit,
     onLogout: () -> Unit,
     onClose: () -> Unit
 ) {
+    val s = LocalAppStrings.current
+    val activeLang = LocalAppLanguage.current
+    val controlShape = RoundedCornerShape(6.dp)
+
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = pal.card,
+        shape = RoundedCornerShape(8.dp),
         title = {
             Column {
-                Text("Settings", color = pal.ink, fontWeight = FontWeight.Bold)
+                Text(s.settingsTitle, color = pal.ink, fontWeight = FontWeight.Bold)
                 Text(
-                    if (isLoggedIn) "Signed in as $username (${if (userRole == UserRole.ORGANIZATION) "Organization" else "User"})"
-                    else "Guest preferences",
+                    if (isLoggedIn) s.signedInAs(username, if (userRole == UserRole.ORGANIZATION) s.roleOrganization else s.roleUser)
+                    else s.guestPrefsSub,
                     color = pal.sub,
                     fontSize = 12.sp
                 )
@@ -445,7 +522,7 @@ fun SettingsDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp)
+                    .heightIn(max = 480.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -453,29 +530,30 @@ fun SettingsDialog(
                     OutlinedButton(
                         onClick = onOpenAvatarPicker,
                         border = BorderStroke(1.dp, pal.primary),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = controlShape,
                         modifier = Modifier.fillMaxWidth().testTag("change_profile_icon_button")
                     ) {
                         Icon(Icons.Default.Face, contentDescription = null, tint = pal.primary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Change Profile Icon / Photo", color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(s.changeProfileIconBtn, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
-                    HorizontalDivider(color = pal.grid)
+                    HorizontalDivider(color = pal.border)
                 }
+
                 // --- Storage Location ---
-                Text("Project Storage", color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(s.projectStorageTitle, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Pill(
-                        text = "In-App",
+                        text = s.inAppStorage,
                         selected = storageMode == StorageMode.APP,
                         pal = pal,
                         modifier = Modifier.weight(1f)
                     ) { onSelectStorageMode(StorageMode.APP) }
                     Pill(
-                        text = "External Folder",
+                        text = s.externalFolderStorage,
                         selected = storageMode == StorageMode.EXTERNAL,
                         pal = pal,
                         modifier = Modifier.weight(1f)
@@ -485,44 +563,238 @@ fun SettingsDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(controlShape)
                             .background(pal.bg)
-                            .border(1.dp, pal.grid, RoundedCornerShape(12.dp))
+                            .border(1.dp, pal.border, controlShape)
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Default.FolderOpen, contentDescription = null, tint = pal.primary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Column(Modifier.weight(1f)) {
-                            Text("Device Folder", color = pal.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Text(s.deviceFolderLabel, color = pal.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Text(externalFolderName, color = pal.sub, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         TextButton(onClick = onPickExternalFolder) {
-                            Text("Choose", color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(s.chooseFolderBtn, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                     }
                 } else {
                     Text(
-                        "Saved directly inside the app using Jetpack DataStore.",
+                        s.inAppDataStoreNote,
                         color = pal.sub,
                         fontSize = 11.sp
                     )
                 }
 
-                HorizontalDivider(color = pal.grid)
+                val fileAccessOk = fileSaveAuthorized && (storageMode != StorageMode.EXTERNAL || hasExternalFolderPerm)
 
-                // --- Appearance & Palettes ---
-                Text("Appearance", color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                // Compact upfront file save permission status under Project Storage (available before saving)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(controlShape)
+                        .background(pal.bg)
+                        .border(1.dp, pal.border, controlShape)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = if (fileAccessOk) OnlineGreen else pal.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(s.savePermLabel, color = pal.ink, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (fileAccessOk) s.savePermReadyBadge else s.savePermAskBadge,
+                            color = if (fileAccessOk) OnlineGreen else pal.primary,
+                            fontSize = 10.sp,
+                            fontFamily = TechMonoFont,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    TextButton(
+                        onClick = onAuthorizeFileAccess,
+                        modifier = Modifier.testTag("settings_authorize_file_button")
+                    ) {
+                        Text(
+                            if (fileAccessOk) s.changeBtn else s.authorizeBtn,
+                            color = pal.primary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (fileAccessOk || hasExternalFolderPerm) {
+                        TextButton(
+                            onClick = onRevokeFileAccess,
+                            modifier = Modifier.testTag("settings_revoke_file_button")
+                        ) {
+                            Text(s.revokeBtn, color = Danger, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                // --- Recommended Security & Permissions (disappears when all skipped or allowed) ---
+                data class PermRec(
+                    val type: SecurityRecommendation,
+                    val icon: ImageVector,
+                    val title: String,
+                    val body: String,
+                    val tagKey: String,
+                    val onAllow: () -> Unit
+                )
+                val recItems = buildList {
+                    if (!fileAccessOk && !skipFileRec) {
+                        add(PermRec(SecurityRecommendation.FILE_ACCESS, Icons.Default.FolderOpen, s.fileAccessPermTitle, s.fileRecSub, "file", onAuthorizeFileAccess))
+                    }
+                    if (!notifPermissionGranted && !skipNotifRec) {
+                        add(PermRec(SecurityRecommendation.NOTIFICATIONS, Icons.Default.Notifications, s.notifPermTitle, s.notifRecSub, "notif", onRequestNotificationPermission))
+                    }
+                    if (!cameraPermissionGranted && !skipCameraRec) {
+                        add(PermRec(SecurityRecommendation.CAMERA, Icons.Default.CameraAlt, s.cameraPermTitle, s.cameraRecSub, "camera", onRequestCameraPermission))
+                    }
+                    if (!micPermissionGranted && !skipMicRec) {
+                        add(PermRec(SecurityRecommendation.MICROPHONE, Icons.Default.Mic, s.micPermTitle, s.micRecSub, "mic", onRequestMicrophonePermission))
+                    }
+                }
+
+                if (recItems.isNotEmpty()) {
+                    HorizontalDivider(color = pal.border)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.testTag("settings_recommendations_header")
+                    ) {
+                        Icon(Icons.Default.Security, contentDescription = null, tint = pal.primary, modifier = Modifier.size(16.dp))
+                        Text(s.recommendedSecurityTitle, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+
+                    recItems.forEach { rec ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(controlShape)
+                                .background(pal.bg)
+                                .border(1.dp, pal.border, controlShape)
+                                .padding(10.dp)
+                                .testTag("settings_rec_card_${rec.tagKey}"),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.Top) {
+                                Icon(
+                                    imageVector = rec.icon,
+                                    contentDescription = null,
+                                    tint = pal.primary,
+                                    modifier = Modifier.size(18.dp).padding(top = 1.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(rec.title, color = pal.ink, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                    Text(rec.body, color = pal.sub, fontSize = 11.sp, lineHeight = 15.sp)
+                                }
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onSkipRecommendation(rec.type) },
+                                    border = BorderStroke(1.dp, pal.border),
+                                    shape = controlShape,
+                                    modifier = Modifier.weight(1f).testTag("settings_skip_${rec.tagKey}_button")
+                                ) {
+                                    Text(s.skipBtn, color = pal.sub, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Button(
+                                    onClick = rec.onAllow,
+                                    colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
+                                    shape = controlShape,
+                                    modifier = Modifier.weight(1f).testTag("settings_allow_${rec.tagKey}_button")
+                                ) {
+                                    Text(s.allowBtn, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = pal.border)
+
+                // --- Appearance & Language ---
+                Text(s.appearanceLanguageTitle, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Dark Mode", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text("Switch between Light and Dark theme", color = pal.sub, fontSize = 11.sp)
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(s.followSystemTitle, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(
+                            if (followSystem) s.followSystemOnDesc else s.followSystemOffDesc,
+                            color = pal.sub,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp
+                        )
                     }
-                    Switch(checked = dark, onCheckedChange = onToggleDark)
+                    Switch(
+                        checked = followSystem,
+                        onCheckedChange = onToggleFollowSystem,
+                        modifier = Modifier.testTag("follow_system_switch")
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.fillMaxWidth().alpha(if (followSystem) 0.45f else 1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(s.languageLabel, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val langShown = if (followSystem) activeLang else selectedLanguage
+                        listOf(
+                            AppLanguage.EN to s.langEnglishLabel,
+                            AppLanguage.AR to s.langArabicLabel
+                        ).forEach { (lang, label) ->
+                            val picked = langShown == lang
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(controlShape)
+                                    .background(if (picked) pal.primary else pal.bg)
+                                    .border(1.dp, if (picked) pal.primary else pal.border, controlShape)
+                                    .clickable(enabled = !followSystem) { onSelectLanguage(lang) }
+                                    .padding(vertical = 10.dp)
+                                    .testTag("lang_option_${lang.code}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    label,
+                                    color = if (picked) Color.White else pal.ink,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().alpha(if (followSystem) 0.45f else 1f),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(s.darkModeTitle, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(
+                            if (followSystem) s.darkModeSystemSub else s.darkModeOnSub,
+                            color = pal.sub,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Switch(checked = dark, enabled = !followSystem, onCheckedChange = onToggleDark)
                 }
 
                 Row(
@@ -531,104 +803,109 @@ fun SettingsDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("Canvas Grid", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text("Show alignment grid dots in editor", color = pal.sub, fontSize = 11.sp)
+                        Text(s.canvasGridTitle, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(s.canvasGridSub, color = pal.sub, fontSize = 11.sp)
                     }
                     Switch(checked = showGrid, onCheckedChange = onToggleGrid)
                 }
 
-                Text("Color Palette", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    AppPalette.entries.forEach { p ->
-                        val picked = p == selectedPalette
-                        val chipShape = RoundedCornerShape(14.dp)
+                Text(s.accentThemeTitle, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AppPalette.entries.chunked(3).forEach { rowEntries ->
                         Row(
-                            modifier = Modifier
-                                .clip(chipShape)
-                                .background(if (picked) p.primary.copy(alpha = 0.14f) else pal.bg)
-                                .border(1.5.dp, if (picked) p.primary else pal.grid, chipShape)
-                                .clickable { onSelectPalette(p) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.linearGradient(listOf(p.primary, p.secondary))),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (picked) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
+                            rowEntries.forEach { p ->
+                                val picked = p == selectedPalette
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(controlShape)
+                                        .background(if (picked) p.primary.copy(alpha = 0.14f) else pal.bg)
+                                        .border(1.dp, if (picked) p.primary else pal.border, controlShape)
+                                        .clickable { onSelectPalette(p) }
+                                        .padding(horizontal = 8.dp, vertical = 9.dp)
+                                        .testTag("theme_option_${p.id}"),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clip(RoundedCornerShape(3.dp))
+                                            .background(p.primary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (picked) {
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(10.dp))
+                                        }
+                                    }
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        p.localizedName(s),
+                                        color = if (picked) p.primary else pal.ink,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = if (picked) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                p.displayName,
-                                color = if (picked) p.primary else pal.ink,
-                                fontSize = 12.sp,
-                                fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal
-                            )
                         }
                     }
                 }
 
                 // --- Organization Owner Panel ---
                 if (isLoggedIn && userRole == UserRole.ORGANIZATION) {
-                    HorizontalDivider(color = pal.grid)
+                    HorizontalDivider(color = pal.border)
                     Button(
                         onClick = onOpenOrganizationPanel,
                         colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = controlShape,
                         modifier = Modifier.fillMaxWidth().testTag("open_org_panel_button")
                     ) {
                         Icon(Icons.Default.Business, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Organization Owner Control Panel", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(s.orgOwnerPanelBtn, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
 
-                HorizontalDivider(color = pal.grid)
+                HorizontalDivider(color = pal.border)
 
-                // --- Hyperlinks: Terms & Animated Developer Credits ---
-                Text("About & Legal", color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                // --- Hyperlinks: Terms & Developer Credits ---
+                Text(s.aboutLegalTitle, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Terms & Conditions",
-                        color = pal.secondary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        textDecoration = TextDecoration.Underline,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenTerms)
-                            .padding(vertical = 6.dp, horizontal = 4.dp)
-                            .testTag("terms_hyperlink")
-                    )
-                    Text(
-                        text = "Developer Credits",
+                        text = s.termsAndConditions,
                         color = pal.primary,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         textDecoration = TextDecoration.Underline,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(4.dp))
+                            .clickable(onClick = onOpenTerms)
+                            .padding(vertical = 6.dp, horizontal = 4.dp)
+                            .testTag("terms_hyperlink")
+                    )
+                    Text(
+                        text = s.developerCredits,
+                        color = pal.primary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
                             .clickable(onClick = onOpenCredits)
                             .padding(vertical = 6.dp, horizontal = 4.dp)
                             .testTag("credits_hyperlink")
                     )
                 }
 
+                HorizontalDivider(color = pal.border)
                 if (isLoggedIn) {
-                    HorizontalDivider(color = pal.grid)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -636,27 +913,38 @@ fun SettingsDialog(
                         OutlinedButton(
                             onClick = onSwitchUser,
                             border = BorderStroke(1.dp, pal.primary),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = controlShape,
                             modifier = Modifier.weight(1f).testTag("settings_switch_user_button")
                         ) {
                             Icon(Icons.Default.SwitchAccount, contentDescription = null, tint = pal.primary, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Switch User", color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(s.switchUserBtn, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
                         OutlinedButton(
                             onClick = onLogout,
                             border = BorderStroke(1.dp, Danger),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = controlShape,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Log Out", color = Danger, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(s.logOutBtn, color = Danger, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         }
+                    }
+                } else {
+                    Button(
+                        onClick = onSignIn,
+                        colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
+                        shape = controlShape,
+                        modifier = Modifier.fillMaxWidth().testTag("settings_sign_in_button")
+                    ) {
+                        Icon(Icons.Default.Login, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(s.signInCreateBtn, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onClose) { Text("Done", color = pal.primary) }
+            TextButton(onClick = onClose) { Text(s.done, color = pal.primary) }
         }
     )
 }
@@ -664,14 +952,16 @@ fun SettingsDialog(
 /* ============================ Terms & Conditions Dialog ============================ */
 @Composable
 fun TermsDialog(pal: Pal, onClose: () -> Unit) {
+    val s = LocalAppStrings.current
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = pal.card,
+        shape = RoundedCornerShape(8.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.Description, contentDescription = null, tint = pal.primary)
                 Spacer(Modifier.width(8.dp))
-                Text("Terms & Conditions", color = pal.ink, fontWeight = FontWeight.Bold)
+                Text(s.termsAndConditions, color = pal.ink, fontWeight = FontWeight.Bold)
             }
         },
         text = {
@@ -681,152 +971,103 @@ fun TermsDialog(pal: Pal, onClose: () -> Unit) {
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("1. Offline Educational Workspace", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text(
-                    "Logic Lab runs offline on your device. User accounts, organization keys, circuit projects, and share keys are stored locally in Jetpack DataStore or in the external folder you explicitly select.",
-                    color = pal.sub, fontSize = 12.sp, lineHeight = 18.sp
-                )
-                Text("2. User & Organization Roles", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text(
-                    "Organization owners can provision Emp# accounts, assign custom roles, update credentials, and manage permissions for organization members on the same device.",
-                    color = pal.sub, fontSize = 12.sp, lineHeight = 18.sp
-                )
-                Text("3. Simulation Accuracy", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text(
-                    "Logic Lab is designed for learning digital logic and basic nodal electronics. Always verify physical hardware designs before powering real components.",
-                    color = pal.sub, fontSize = 12.sp, lineHeight = 18.sp
-                )
+                Text(s.termsSection1Title, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(s.termsSection1Body, color = pal.sub, fontSize = 12.sp, lineHeight = 18.sp)
+                Text(s.termsSection2Title, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(s.termsSection2Body, color = pal.sub, fontSize = 12.sp, lineHeight = 18.sp)
+                Text(s.termsSection3Title, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                Text(s.termsSection3Body, color = pal.sub, fontSize = 12.sp, lineHeight = 18.sp)
             }
         },
         confirmButton = {
-            TextButton(onClick = onClose) { Text("Close", color = pal.primary) }
+            TextButton(onClick = onClose) { Text(s.close, color = pal.primary) }
         }
     )
 }
 
-/* ============================ Animated Developer Credits Dialog ============================ */
+/* ============================ Developer Credits Dialog ============================ */
 @Composable
 fun CreditsDialog(pal: Pal, onClose: () -> Unit) {
-    var stage by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
-        delay(80); stage = 1
-        delay(120); stage = 2
-        delay(120); stage = 3
-    }
-
-    val pulse = rememberInfiniteTransition(label = "credits_pulse")
-    val badgeScale by pulse.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "badge_scale"
-    )
-
+    val s = LocalAppStrings.current
+    val iconBoxShape = RoundedCornerShape(6.dp)
     AlertDialog(
         onDismissRequest = onClose,
         containerColor = pal.card,
+        shape = RoundedCornerShape(8.dp),
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
-                        .scale(badgeScale)
-                        .clip(CircleShape)
-                        .background(pal.brand),
+                        .size(36.dp)
+                        .clip(iconBoxShape)
+                        .background(pal.bg)
+                        .border(1.dp, pal.border, iconBoxShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("⚡", fontSize = 18.sp)
+                    Icon(
+                        imageVector = Icons.Default.Memory,
+                        contentDescription = null,
+                        tint = pal.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
                 Spacer(Modifier.width(10.dp))
                 Column {
-                    Text("Developer Credits", color = pal.ink, fontWeight = FontWeight.Bold)
-                    Text("Crafted with Kotlin & Jetpack Compose", color = pal.sub, fontSize = 11.sp)
+                    Text(s.developerCredits, color = pal.ink, fontWeight = FontWeight.Bold)
+                    Text(s.creditsBuiltWith, color = pal.sub, fontSize = 11.5.sp)
                 }
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                AnimatedVisibility(
-                    visible = stage >= 1,
-                    enter = fadeIn(tween(350)) + slideInVertically(tween(350)) { 20 }
-                ) {
-                    CreditCard(
-                        emoji = "👨‍💻",
-                        name = "Ahmed & Yousef",
-                        role = "Lead Android & Simulation Engineers",
-                        detail = "Digital 74xx IC logic solver, Modified Nodal Analysis engine, interactive canvas & multi-user workspace.",
-                        pal = pal
-                    )
-                }
-                AnimatedVisibility(
-                    visible = stage >= 2,
-                    enter = fadeIn(tween(350)) + slideInVertically(tween(350)) { 24 }
-                ) {
-                    CreditCard(
-                        emoji = "🎓",
-                        name = "Computer Science Department — MET",
-                        role = "Level 3 Academic Project",
-                        detail = "Designed for students learning Boolean algebra, sequential latches, and breadboard electronics.",
-                        pal = pal
-                    )
-                }
-                AnimatedVisibility(
-                    visible = stage >= 3,
-                    enter = fadeIn(tween(350)) + slideInVertically(tween(350)) { 28 }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(pal.brand)
-                            .padding(12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "Thank you for building circuits with Logic Lab!",
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+                CreditCard(
+                    icon = Icons.Default.Code,
+                    name = s.creditsAuthors,
+                    role = s.creditsRole,
+                    detail = s.creditsDetails,
+                    pal = pal
+                )
+                CreditCard(
+                    icon = Icons.Default.School,
+                    name = s.creditsDept,
+                    role = s.creditsAcademic,
+                    detail = s.creditsAcademicDesc,
+                    pal = pal
+                )
             }
         },
         confirmButton = {
-            TextButton(onClick = onClose) { Text("Awesome", color = pal.primary) }
+            TextButton(onClick = onClose) { Text(s.close, color = pal.primary, fontWeight = FontWeight.Bold) }
         }
     )
 }
 
 @Composable
-private fun CreditCard(emoji: String, name: String, role: String, detail: String, pal: Pal) {
-    val shape = RoundedCornerShape(16.dp)
+private fun CreditCard(icon: ImageVector, name: String, role: String, detail: String, pal: Pal) {
+    val shape = RoundedCornerShape(6.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
             .background(pal.bg)
-            .border(1.dp, pal.grid, shape)
+            .border(1.dp, pal.border, shape)
             .padding(12.dp),
         verticalAlignment = Alignment.Top
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
+                .size(36.dp)
+                .clip(RoundedCornerShape(4.dp))
                 .background(pal.card)
-                .border(1.dp, pal.grid, CircleShape),
+                .border(1.dp, pal.border, RoundedCornerShape(4.dp)),
             contentAlignment = Alignment.Center
         ) {
-            Text(emoji, fontSize = 18.sp)
+            Icon(icon, contentDescription = null, tint = pal.primary, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(name, color = pal.ink, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Text(role, color = pal.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            Text(role, color = pal.primary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
             Text(detail, color = pal.sub, fontSize = 11.5.sp, lineHeight = 16.sp)
         }
@@ -841,23 +1082,26 @@ fun ImportProjectDialog(
     onImportFromLocal: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     var tab by remember { mutableStateOf(0) } // 0 = Key (XXXX-XXXX), 1 = Local file
     var keyText by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    val shape = RoundedCornerShape(6.dp)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = pal.card,
-        title = { Text("Import Project", color = pal.ink, fontWeight = FontWeight.Bold) },
+        shape = RoundedCornerShape(8.dp),
+        title = { Text(s.importProjectDialogTitle, color = pal.ink, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("From User Key", tab == 0, pal, Modifier.weight(1f)) { tab = 0; error = null }
-                    Pill("From Local File", tab == 1, pal, Modifier.weight(1f)) { tab = 1; error = null }
+                    Pill(s.fromUserKeyTab, tab == 0, pal, Modifier.weight(1f)) { tab = 0; error = null }
+                    Pill(s.fromLocalFileTab, tab == 1, pal, Modifier.weight(1f)) { tab = 1; error = null }
                 }
                 if (tab == 0) {
                     Text(
-                        "Enter the 8-character share key (format XXXX-XXXX) shared by a user:",
+                        s.enter8CharKeyPrompt,
                         color = pal.sub,
                         fontSize = 12.sp
                     )
@@ -867,9 +1111,10 @@ fun ImportProjectDialog(
                             keyText = formatShareKeyInput(it)
                             error = null
                         },
-                        label = { Text("Share Key (XXXX-XXXX)") },
+                        label = { Text(s.shareKeyLabel) },
                         placeholder = { Text("AB12-CD34") },
                         singleLine = true,
+                        shape = shape,
                         leadingIcon = { Icon(Icons.Default.Key, contentDescription = null, tint = pal.primary) },
                         modifier = Modifier.fillMaxWidth().testTag("import_key_input")
                     )
@@ -878,19 +1123,19 @@ fun ImportProjectDialog(
                     }
                 } else {
                     Text(
-                        "Browse your device to select a saved .logiclab or circuit text file.",
+                        s.browseDeviceFileDesc,
                         color = pal.sub,
                         fontSize = 12.sp
                     )
                     Button(
                         onClick = onImportFromLocal,
                         colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = shape,
                         modifier = Modifier.fillMaxWidth().testTag("import_local_file_button")
                     ) {
                         Icon(Icons.Default.UploadFile, contentDescription = null, tint = Color.White)
                         Spacer(Modifier.width(8.dp))
-                        Text("Choose Local File", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(s.chooseLocalFileBtn, color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -901,7 +1146,7 @@ fun ImportProjectDialog(
                     onClick = {
                         val clean = keyText.filter { it.isLetterOrDigit() }
                         if (clean.length != 8) {
-                            error = "Please enter a full 8-character key (XXXX-XXXX)."
+                            error = s.full8CharKeyError
                         } else {
                             val err = onImportByKey(keyText)
                             if (err != null) error = err
@@ -909,12 +1154,12 @@ fun ImportProjectDialog(
                     },
                     modifier = Modifier.testTag("confirm_import_key_button")
                 ) {
-                    Text("Import", color = pal.primary, fontWeight = FontWeight.Bold)
+                    Text(s.importBtn, color = pal.primary, fontWeight = FontWeight.Bold)
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", color = pal.sub) }
+            TextButton(onClick = onDismiss) { Text(s.cancel, color = pal.sub) }
         }
     )
 }
@@ -927,39 +1172,42 @@ fun ExportProjectDialog(
     onExportToLocal: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     var tab by remember { mutableStateOf(0) } // 0 = For User Key (XXXX-XXXX), 1 = Local file
+    val shape = RoundedCornerShape(6.dp)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = pal.card,
-        title = { Text("Export Project", color = pal.ink, fontWeight = FontWeight.Bold) },
+        shape = RoundedCornerShape(8.dp),
+        title = { Text(s.exportProjectDialogTitle, color = pal.ink, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill("For User (Key)", tab == 0, pal, Modifier.weight(1f)) { tab = 0 }
-                    Pill("Local File", tab == 1, pal, Modifier.weight(1f)) { tab = 1 }
+                    Pill(s.forUserKeyTab, tab == 0, pal, Modifier.weight(1f)) { tab = 0 }
+                    Pill(s.localFileTab, tab == 1, pal, Modifier.weight(1f)) { tab = 1 }
                 }
                 if (tab == 0) {
                     Text(
-                        "Share this 8-character key so another user can import your circuit:",
+                        s.shareKeyPrompt,
                         color = pal.sub,
                         fontSize = 12.sp
                     )
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
+                            .clip(shape)
                             .background(pal.bg)
-                            .border(1.5.dp, pal.primary, RoundedCornerShape(16.dp))
+                            .border(1.dp, pal.primary, shape)
                             .padding(vertical = 16.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
                             text = generatedKey,
                             color = pal.primary,
-                            fontSize = 26.sp,
+                            fontSize = 24.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = TechMonoFont,
                             letterSpacing = 2.sp,
                             modifier = Modifier.testTag("exported_share_key_text")
                         )
@@ -967,34 +1215,34 @@ fun ExportProjectDialog(
                     Button(
                         onClick = { onCopyKey(generatedKey) },
                         colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = shape,
                         modifier = Modifier.fillMaxWidth().testTag("copy_export_key_button")
                     ) {
                         Icon(Icons.Default.ContentCopy, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Copy Share Key", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(s.copyShareKeyBtn, color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     Text(
-                        "Save this circuit as a .logiclab file anywhere on your device.",
+                        s.saveCircuitFileDesc,
                         color = pal.sub,
                         fontSize = 12.sp
                     )
                     Button(
                         onClick = onExportToLocal,
                         colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = shape,
                         modifier = Modifier.fillMaxWidth().testTag("export_local_file_button")
                     ) {
                         Icon(Icons.Default.FolderOpen, contentDescription = null, tint = Color.White)
                         Spacer(Modifier.width(8.dp))
-                        Text("Save to Device", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(s.saveToDeviceBtn, color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Done", color = pal.primary) }
+            TextButton(onClick = onDismiss) { Text(s.done, color = pal.primary) }
         }
     )
 }
@@ -1002,69 +1250,278 @@ fun ExportProjectDialog(
 /* ============================ Small Shared Widgets ============================ */
 @Composable
 fun Pill(text: String, selected: Boolean, pal: Pal, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
-    val bgMod = if (selected) Modifier.background(pal.brand) else Modifier.background(pal.card)
+    val shape = RoundedCornerShape(6.dp)
     Text(
         text, fontSize = 13.sp, fontWeight = FontWeight.Bold,
         color = if (selected) Color.White else pal.ink,
         modifier = modifier
             .clip(shape)
-            .then(bgMod)
-            .border(1.dp, if (selected) Color.Transparent else pal.low, shape)
+            .background(if (selected) pal.primary else pal.card)
+            .border(1.dp, if (selected) pal.primary else pal.border, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     )
 }
 
 @Composable
-fun RoundGlyph(glyph: String, enabled: Boolean = true, onClick: () -> Unit) {
+fun RoundGlyph(glyph: String, pal: Pal, enabled: Boolean = true, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(6.dp)
     Box(
-        Modifier.size(40.dp).clip(CircleShape).clickable(enabled = enabled, onClick = onClick),
+        Modifier
+            .size(36.dp)
+            .clip(shape)
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(glyph, color = Color.White.copy(alpha = if (enabled) 1f else 0.4f), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(
+            glyph,
+            color = pal.ink.copy(alpha = if (enabled) 1f else 0.35f),
+            fontSize = 20.sp,
+            fontWeight = FontWeight.Bold
+        )
     }
 }
 
 @Composable
 fun NameDialog(title: String, initial: String, pal: Pal, onDismiss: () -> Unit, onOk: (String) -> Unit) {
+    val s = LocalAppStrings.current
     var text by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = pal.card,
-        title = { Text(title, color = pal.ink) },
-        text = { OutlinedTextField(value = text, onValueChange = { text = it.take(32) }, singleLine = true) },
-        confirmButton = { TextButton(onClick = { onOk(text.trim()) }) { Text("OK", color = pal.primary) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = pal.sub) } }
+        shape = RoundedCornerShape(8.dp),
+        title = { Text(title, color = pal.ink, fontWeight = FontWeight.Bold) },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(32) },
+                singleLine = true,
+                shape = RoundedCornerShape(6.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = { TextButton(onClick = { onOk(text.trim()) }) { Text(s.ok, color = pal.primary) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.cancel, color = pal.sub) } }
     )
 }
 
 @Composable
 fun NodeDialog(n: Node, pal: Pal, onDismiss: () -> Unit, onOk: (String, Float?) -> Unit) {
+    val s = LocalAppStrings.current
     var label by remember { mutableStateOf(n.label) }
     var value by remember { mutableStateOf(formatValue(n.value)) }
     val hasValue = n.kind == Kind.RESISTOR || n.kind == Kind.BATTERY
+    val fieldShape = RoundedCornerShape(6.dp)
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = pal.card,
-        title = { Text(if (hasValue) "Label and value" else "Label", color = pal.ink) },
+        shape = RoundedCornerShape(8.dp),
+        title = { Text(if (hasValue) s.labelAndValueTitle else s.labelOnlyTitle, color = pal.ink, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
-                    value = label, onValueChange = { label = it.take(16) }, singleLine = true,
-                    label = { Text("Label") }
+                    value = label,
+                    onValueChange = { label = it.take(16) },
+                    singleLine = true,
+                    shape = fieldShape,
+                    label = { Text(s.labelField) }
                 )
                 if (hasValue) {
                     OutlinedTextField(
-                        value = value, onValueChange = { value = it.take(10) }, singleLine = true,
-                        label = { Text(if (n.kind == Kind.BATTERY) "Volts (for example 5)" else "Ohms (for example 330 or 4.7k)") }
+                        value = value,
+                        onValueChange = { value = it.take(10) },
+                        singleLine = true,
+                        shape = fieldShape,
+                        label = { Text(if (n.kind == Kind.BATTERY) s.voltsField else s.ohmsField) }
                     )
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onOk(label.trim(), if (hasValue) parseValue(value) else null) }) { Text("OK", color = pal.primary) }
+            TextButton(onClick = { onOk(label.trim(), if (hasValue) parseValue(value) else null) }) { Text(s.ok, color = pal.primary) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel", color = pal.sub) } }
+        dismissButton = { TextButton(onClick = onDismiss) { Text(s.cancel, color = pal.sub) } }
     )
+}
+
+/* ============================ File Access Security Permission Dialog ============================ */
+@Composable
+fun FileSecurityPermissionDialog(
+    pal: Pal,
+    onAuthorizeFolder: () -> Unit,
+    onAuthorizeAppStorage: () -> Unit,
+    onDeny: () -> Unit
+) {
+    val s = LocalAppStrings.current
+    val btnShape = RoundedCornerShape(6.dp)
+    AlertDialog(
+        onDismissRequest = onDeny,
+        containerColor = pal.card,
+        shape = RoundedCornerShape(8.dp),
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(btnShape)
+                        .background(pal.bg)
+                        .border(1.dp, pal.primary, btnShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = pal.primary, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(10.dp))
+                Text(s.fileSecurityDialogTitle, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    s.fileSecurityDialogBody,
+                    color = pal.sub,
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp
+                )
+                Button(
+                    onClick = onAuthorizeFolder,
+                    colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
+                    shape = btnShape,
+                    modifier = Modifier.fillMaxWidth().testTag("security_grant_folder_button")
+                ) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(s.allowFolderAccessBtn, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                }
+                OutlinedButton(
+                    onClick = onAuthorizeAppStorage,
+                    border = BorderStroke(1.dp, pal.primary),
+                    shape = btnShape,
+                    modifier = Modifier.fillMaxWidth().testTag("security_grant_app_storage_button")
+                ) {
+                    Icon(Icons.Default.Security, contentDescription = null, tint = pal.primary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(s.allowAppSaveOnlyBtn, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDeny,
+                modifier = Modifier.testTag("security_deny_file_button")
+            ) {
+                Text(s.cancel, color = Danger, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+
+/* ============================ Learn Screen Schematic Preview Canvas ============================ */
+@Composable
+fun CircuitPreviewCanvas(
+    lessonKey: String,
+    pal: Pal,
+    modifier: Modifier = Modifier
+) {
+    val s = LocalAppStrings.current
+    val tm = rememberTextMeasurer()
+    val previewCircuit = remember(lessonKey) {
+        Circuit().apply { buildDemo(this, lessonKey) }
+    }
+    val boxShape = RoundedCornerShape(4.dp)
+    val bounds = remember(lessonKey) {
+        if (previewCircuit.nodes.isEmpty()) {
+            floatArrayOf(0f, 0f, 120f, 80f)
+        } else {
+            val minX = previewCircuit.nodes.minOf { it.x } - 10f
+            val minY = previewCircuit.nodes.minOf { it.y - if (it.label.isNotBlank()) 18f else 8f }
+            val maxX = previewCircuit.nodes.maxOf { it.x + Dim.rw(it) } + 10f
+            val maxY = previewCircuit.nodes.maxOf { it.y + Dim.rh(it) } + 10f
+            floatArrayOf(minX, minY, max(40f, maxX - minX), max(40f, maxY - minY))
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .clip(boxShape)
+            .background(pal.bg)
+            .border(1.dp, pal.border, boxShape)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(pal.topBar)
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                s.schematicLabel,
+                color = pal.sub,
+                fontSize = 9.5.sp,
+                fontFamily = TechMonoFont,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                if (previewCircuit.mode1 == Mode.FULL) "MNA // FULL" else "74xx // LOGIC",
+                color = pal.primary,
+                fontSize = 9.5.sp,
+                fontFamily = TechMonoFont,
+                fontWeight = FontWeight.Bold
+            )
+        }
+        HorizontalDivider(thickness = 1.dp, color = pal.border)
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(140.dp)
+                    .clipToBounds()
+            ) {
+                val pad = 8f * density
+                val bw = bounds[2]
+                val bh = bounds[3]
+                val availW = max(1f, size.width - pad * 2f)
+                val availH = max(1f, size.height - pad * 2f)
+                val scale = minOf(availW / bw, availH / bh)
+                val ox = (size.width - bw * scale) / 2f - bounds[0] * scale
+                val oy = (size.height - bh * scale) / 2f - bounds[1] * scale
+
+                val step = 16f * density
+                var gx = step / 2f
+                while (gx < size.width) {
+                    var gy = step / 2f
+                    while (gy < size.height) {
+                        drawCircle(pal.grid.copy(alpha = 0.55f), 1.0f * density, Offset(gx, gy))
+                        gy += step
+                    }
+                    gx += step
+                }
+
+                withTransform({
+                    translate(ox, oy)
+                    scale(scale, scale, Offset.Zero)
+                }) {
+                    previewCircuit.wires.forEach { w ->
+                        val a = previewCircuit.byId(w.a)
+                        val b = previewCircuit.byId(w.b)
+                        if (a != null && b != null) {
+                            drawWire(
+                                Dim.pin(a, w.ap),
+                                Dim.dir(a, w.ap),
+                                Dim.pin(b, w.bp),
+                                Dim.dir(b, w.bp),
+                                w.high,
+                                w.conflict,
+                                pal
+                            )
+                        }
+                    }
+                    previewCircuit.nodes.forEach { n ->
+                        drawNode(n, previewCircuit, tm, pal, selected = false)
+                    }
+                }
+            }
+        }
+    }
 }

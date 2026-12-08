@@ -9,6 +9,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -32,7 +33,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -41,8 +41,10 @@ import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Public
@@ -53,8 +55,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
@@ -63,6 +67,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -75,15 +80,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role as SemanticsRole
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -91,10 +97,9 @@ import com.legendAhmed.logiclab.ui.theme.AppPalette
 import com.legendAhmed.logiclab.ui.theme.Danger
 import com.legendAhmed.logiclab.ui.theme.OnlineGreen
 import com.legendAhmed.logiclab.ui.theme.Pal
+import com.legendAhmed.logiclab.ui.theme.TechMonoFont
 
-private val HOME_TABS = listOf("Projects", "Learn", "Teams")
 private val USER_PLANS = listOf("Basic", "Standard", "Premium")
-private val ROLE_OPTIONS = listOf(UserRole.USER to "User", UserRole.ORGANIZATION to "Organization")
 
 private data class DeletedProjectSnapshot(
     val name: String,
@@ -116,35 +121,70 @@ fun HomeScreen(
     storageMode: StorageMode,
     externalFolderName: String,
     showGrid: Boolean,
+    followSystem: Boolean,
+    selectedLanguage: AppLanguage,
+    isGuest: Boolean = false,
+    initialChooserOpen: Boolean = false,
+    fileSaveAuthorized: Boolean = false,
+    hasExternalFolderPerm: Boolean = false,
+    notifPermissionGranted: Boolean = true,
+    cameraPermissionGranted: Boolean = false,
+    micPermissionGranted: Boolean = false,
+    skipFileRec: Boolean = false,
+    skipNotifRec: Boolean = false,
+    skipCameraRec: Boolean = false,
+    skipMicRec: Boolean = false,
+    onConsumedInitialChooser: () -> Unit = {},
     onTheme: () -> Unit,
     onToggleGrid: (Boolean) -> Unit,
+    onToggleFollowSystem: (Boolean) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onQuickToggleLanguage: () -> Unit,
     onSelectPalette: (AppPalette) -> Unit,
     onSelectStorageMode: (StorageMode) -> Unit,
     onPickExternalFolder: () -> Unit,
+    onAuthorizeFileAccess: () -> Unit = {},
+    onRevokeFileAccess: () -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
+    onRequestCameraPermission: () -> Unit = {},
+    onRequestMicrophonePermission: () -> Unit = {},
+    onSkipRecommendation: (SecurityRecommendation) -> Unit = {},
+    onPermissionsChanged: () -> Unit = {},
+    onRequireFileSaveAuth: (onAuthorized: () -> Unit) -> Unit = { it() },
     onSwitchUser: (String) -> Unit,
     onSwitchToLogin: () -> Unit,
+    onRequireLogin: () -> Unit = onSwitchToLogin,
     onLogout: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     var version by remember { mutableStateOf(0) }
-    val activeUserName = store.currentUser() ?: "User"
+    val activeUserName = store.currentUser() ?: if (isGuest) "guest" else "User"
 
-    LaunchedEffect(activeUserName) {
-        store.ensureWelcomeNotification()
+    LaunchedEffect(activeUserName, isGuest) {
+        if (!isGuest) {
+            store.ensureWelcomeNotification()
+        }
         version++
     }
 
     val names = remember(version, activeUserName, storageMode, externalFolderName) { store.names() }
-    val userAcct = remember(version, activeUserName) { store.currentUserAccount() }
-    val username = userAcct?.username ?: activeUserName
+    val userAcct = remember(version, activeUserName, isGuest) { if (isGuest) null else store.currentUserAccount() }
+    val username = userAcct?.username ?: if (isGuest) "Guest" else activeUserName
     val userRole = userAcct?.role ?: UserRole.USER
     val customRoleTitle = userAcct?.customRoleTitle ?: ""
-    val perms = remember(version, activeUserName) { store.effectivePermissions() }
-    val unreadNotifs = remember(version, activeUserName) { store.unreadNotificationCount(username) }
-    val notifications = remember(version, activeUserName) { store.notificationsForUser(username) }
+    val perms = remember(version, activeUserName, isGuest) { if (isGuest) UserPermissions() else store.effectivePermissions() }
+    val unreadNotifs = remember(version, activeUserName, isGuest) { if (isGuest) 0 else store.unreadNotificationCount(username) }
+    val notifications = remember(version, activeUserName, isGuest) { if (isGuest) emptyList() else store.notificationsForUser(username) }
 
     var chooser by remember { mutableStateOf(false) }
+    LaunchedEffect(initialChooserOpen) {
+        if (initialChooserOpen) {
+            chooser = true
+            onConsumedInitialChooser()
+        }
+    }
     var nameStep by remember { mutableStateOf(false) }
     var templateKey by remember { mutableStateOf<String?>(null) }
     var pickedMode by remember { mutableStateOf(Mode.NORMAL) }
@@ -175,8 +215,8 @@ fun HomeScreen(
         val text = runCatching {
             ctx.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
         }.getOrNull()
-        if (text.isNullOrBlank() || (!text.contains("N|") && !text.contains("M|"))) {
-            Toast.makeText(ctx, "Invalid circuit file", Toast.LENGTH_SHORT).show()
+        if (!isValidCircuitDocument(text)) {
+            Toast.makeText(ctx, s.invalidCircuitFile, Toast.LENGTH_SHORT).show()
             return@rememberLauncherForActivityResult
         }
         val rawName = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Imported"
@@ -187,163 +227,259 @@ fun HomeScreen(
         nameStep = true
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(pal.bg)) {
+        val controlShape = RoundedCornerShape(6.dp)
         Column(Modifier.fillMaxSize()) {
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
-                    .background(pal.brand)
+                    .background(pal.topBar)
                     .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Logic Lab", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
-                        Text(
-                            if (storageMode == StorageMode.EXTERNAL) "External: $externalFolderName"
-                            else "Build and test digital circuits",
-                            color = Color.White.copy(alpha = 0.85f),
-                            fontSize = 11.5.sp
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .padding(end = 8.dp)
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.2f))
-                            .clickable { showNotifications = true }
-                            .testTag("notifications_bell_button"),
-                        contentAlignment = Alignment.Center
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Notifications,
-                            contentDescription = "Notifications",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        if (unreadNotifs > 0) {
+                        Column(Modifier.weight(1f)) {
+                            Text(s.appName, color = pal.ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (storageMode == StorageMode.EXTERNAL) s.externalSub(externalFolderName)
+                                else if (isGuest) s.guestSub
+                                else s.workspaceSub,
+                                color = pal.sub,
+                                fontSize = 11.5.sp
+                            )
+                        }
+                        if (!isGuest) {
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(4.dp)
-                                    .size(16.dp)
-                                    .clip(CircleShape)
-                                    .background(Danger),
+                                    .padding(end = 8.dp)
+                                    .size(38.dp)
+                                    .clip(controlShape)
+                                    .background(pal.card)
+                                    .border(1.dp, pal.border, controlShape)
+                                    .clickable { showNotifications = true }
+                                    .testTag("notifications_bell_button"),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = if (unreadNotifs > 9) "9+" else unreadNotifs.toString(),
-                                    color = Color.White,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.Bold
+                                Icon(
+                                    imageVector = Icons.Default.Notifications,
+                                    contentDescription = s.notificationsDesc,
+                                    tint = pal.ink,
+                                    modifier = Modifier.size(18.dp)
                                 )
+                                if (unreadNotifs > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(3.dp)
+                                            .size(15.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(Danger),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (unreadNotifs > 9) "9+" else unreadNotifs.toString(),
+                                            color = Color.White,
+                                            fontSize = 8.5.sp,
+                                            fontFamily = TechMonoFont,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                            UserProfileHeader(
+                                username = username,
+                                role = userRole,
+                                customRoleTitle = customRoleTitle,
+                                avatarIcon = userAcct?.avatarIcon ?: "",
+                                avatarPhotoPath = userAcct?.avatarPhotoPath,
+                                pal = pal,
+                                modifier = Modifier.widthIn(max = 205.dp),
+                                onClick = { showSettings = true }
+                            )
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = onRequireLogin,
+                                    border = BorderStroke(1.dp, pal.primary),
+                                    shape = controlShape,
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier.height(36.dp).testTag("header_sign_in_button")
+                                ) {
+                                    Text(s.signInBtn, color = pal.primary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(controlShape)
+                                        .background(pal.card)
+                                        .border(1.dp, pal.border, controlShape)
+                                        .clickable { showSettings = true }
+                                        .testTag("header_settings_button"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = s.settingsDesc,
+                                        tint = pal.ink,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
-                    UserProfileHeader(
-                        username = username,
-                        role = userRole,
-                        customRoleTitle = customRoleTitle,
-                        avatarIcon = userAcct?.avatarIcon ?: "",
-                        avatarPhotoPath = userAcct?.avatarPhotoPath,
-                        pal = pal,
-                        modifier = Modifier.widthIn(max = 185.dp),
-                        onClick = { showSettings = true }
+                    Spacer(Modifier.height(12.dp))
+                    val homeTabs = listOf(
+                        "projects" to s.tabProjects,
+                        "learn" to s.tabLearn,
+                        "teams" to s.tabTeams
                     )
-                }
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    HOME_TABS.forEachIndexed { i, t ->
-                        Text(
-                            t,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (app.tab == i) pal.primary else Color.White,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (app.tab == i) Color.White else Color.White.copy(alpha = 0.2f))
-                                .clickable { app.tab = i }
-                                .padding(horizontal = 14.dp, vertical = 8.dp)
-                                .testTag("home_tab_${t.lowercase()}")
-                        )
-                    }
-                    Spacer(Modifier.weight(1f))
-                    Box(
-                        Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.2f))
-                            .clickable { onTheme() },
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(if (pal.dark) "☀" else "☾", color = Color.White, fontSize = 17.sp)
+                        homeTabs.forEachIndexed { i, (tagKey, label) ->
+                            val selected = app.tab == i
+                            Text(
+                                label,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (selected) Color.White else pal.ink,
+                                modifier = Modifier
+                                    .clip(controlShape)
+                                    .background(if (selected) pal.primary else pal.card)
+                                    .border(1.dp, if (selected) pal.primary else pal.border, controlShape)
+                                    .clickable {
+                                        if (i == 2 && isGuest) {
+                                            Toast.makeText(ctx, s.signInTeamsToast, Toast.LENGTH_SHORT).show()
+                                            onRequireLogin()
+                                        } else {
+                                            app.tab = i
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                                    .testTag("home_tab_$tagKey")
+                            )
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Box(
+                            Modifier
+                                .height(36.dp)
+                                .clip(controlShape)
+                                .background(pal.card)
+                                .border(1.dp, pal.border, controlShape)
+                                .clickable { onQuickToggleLanguage() }
+                                .padding(horizontal = 10.dp)
+                                .testTag("home_lang_toggle_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                s.quickLangBadge,
+                                color = pal.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Box(
+                            Modifier
+                                .size(36.dp)
+                                .clip(controlShape)
+                                .background(pal.card)
+                                .border(1.dp, pal.border, controlShape)
+                                .clickable { onTheme() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (pal.dark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = s.toggleThemeDesc,
+                                tint = pal.ink,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
+                HorizontalDivider(thickness = 1.dp, color = pal.border)
             }
 
             if (app.tab == 0) {
                 LazyColumn(
                     contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 130.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(names, key = { it }) { n ->
                         val data = remember(n, version, activeUserName, storageMode) { store.read(n) }
-                        val isPublic = remember(n, version, activeUserName) { store.isProjectPublic(n, username) }
-                        val (nodeCount, wireCount, modeName) = remember(data) {
+                        val isPublic = remember(n, version, activeUserName, isGuest) {
+                            if (isGuest) false else store.isProjectPublic(n, username)
+                        }
+                        val (nodeCount, wireCount, isFullMode) = remember(data) {
                             val lines = data.lines()
                             Triple(
                                 lines.count { it.startsWith("N|") },
                                 lines.count { it.startsWith("W|") },
-                                if (lines.any { it == "M|FULL" }) "Full" else "Normal"
+                                lines.any { it == "M|FULL" }
                             )
                         }
-                        val shape = RoundedCornerShape(20.dp)
+                        val modeName = if (isFullMode) s.modeFull else s.modeNormal
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(shape)
+                                .clip(controlShape)
                                 .background(pal.card)
-                                .border(1.dp, pal.grid, shape)
+                                .border(1.dp, pal.border, controlShape)
                                 .clickable { open(n, data) }
-                                .padding(14.dp),
+                                .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(13.dp))
-                                    .background(pal.brand),
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(pal.primary),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(n.first().uppercase(), color = Color.White, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    n.first().uppercase(),
+                                    color = Color.White,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = TechMonoFont
+                                )
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(n, color = pal.ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                Text("$nodeCount elements, $wireCount wires, $modeName", color = pal.sub, fontSize = 11.5.sp)
+                                Text(n, color = pal.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    s.projectStats(nodeCount, wireCount, modeName),
+                                    color = pal.sub,
+                                    fontSize = 11.5.sp,
+                                    fontFamily = if (s.isArabic) null else TechMonoFont
+                                )
                                 Spacer(Modifier.height(6.dp))
+                                val visShape = RoundedCornerShape(4.dp)
                                 Row(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
+                                        .clip(visShape)
                                         .background(if (isPublic) OnlineGreen.copy(alpha = 0.14f) else pal.bg)
-                                        .border(1.dp, if (isPublic) OnlineGreen else pal.grid, RoundedCornerShape(50))
+                                        .border(1.dp, if (isPublic) OnlineGreen else pal.border, visShape)
                                         .clickable {
-                                            store.setProjectPublic(n, !isPublic)
-                                            version++
-                                            Toast.makeText(
-                                                ctx,
-                                                if (!isPublic) "'$n' is now Public (visible to teams)" else "'$n' is now Private",
-                                                Toast.LENGTH_SHORT
-                                            ).show()
+                                            if (isGuest) {
+                                                Toast.makeText(ctx, s.signInPublishToast, Toast.LENGTH_SHORT).show()
+                                                onRequireLogin()
+                                            } else {
+                                                store.setProjectPublic(n, !isPublic)
+                                                version++
+                                                Toast.makeText(
+                                                    ctx,
+                                                    if (!isPublic) s.markedPublicToast(n) else s.markedPrivateToast(n),
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
                                         }
                                         .padding(horizontal = 8.dp, vertical = 3.dp)
                                         .testTag("visibility_toggle_$n"),
@@ -357,7 +493,7 @@ fun HomeScreen(
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        if (isPublic) "Public" else "Private",
+                                        if (isPublic) s.statusPublic else s.statusPrivate,
                                         color = if (isPublic) OnlineGreen else pal.sub,
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold
@@ -365,9 +501,10 @@ fun HomeScreen(
                                 }
                             }
                             Text(
-                                if (perms.canDeleteProject) "Delete" else "Locked",
+                                if (perms.canDeleteProject) s.delete else s.locked,
                                 color = if (perms.canDeleteProject) pal.sub else Danger.copy(alpha = 0.7f),
                                 fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier
                                     .clickable {
                                         if (perms.canDeleteProject) {
@@ -375,7 +512,7 @@ fun HomeScreen(
                                             store.delete(n)
                                             version++
                                         } else {
-                                            Toast.makeText(ctx, "Permission disabled by Organization: Delete project", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(ctx, s.permDisabledDelete, Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                     .padding(8.dp)
@@ -386,43 +523,68 @@ fun HomeScreen(
             } else if (app.tab == 1) {
                 LazyColumn(
                     contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 24.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     items(lessons, key = { it.key }) { l ->
-                        val shape = RoundedCornerShape(20.dp)
                         Column(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(shape)
+                                .clip(controlShape)
                                 .background(pal.card)
-                                .border(1.dp, pal.grid, shape)
-                                .padding(16.dp)
+                                .border(1.dp, pal.border, controlShape)
+                                .padding(14.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(l.name, color = pal.ink, fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                                Text(l.localizedName(s), color = pal.ink, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                                 Text(
-                                    if (l.mode == Mode.FULL) "FULL" else "NORMAL",
+                                    if (l.mode == Mode.FULL) s.modeFull else s.modeNormal,
                                     color = pal.primary,
                                     fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontFamily = if (s.isArabic) null else TechMonoFont,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(pal.bg)
+                                        .border(1.dp, pal.border, RoundedCornerShape(4.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
-                            Text(l.idea, color = pal.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-                            Text(
-                                l.table,
-                                color = pal.ink,
-                                fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace,
-                                modifier = Modifier
-                                    .padding(top = 10.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(pal.bg)
-                                    .padding(10.dp)
-                            )
+                            Text(l.localizedIdea(s), color = pal.sub, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 10.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        l.table,
+                                        color = pal.ink,
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 16.sp,
+                                        fontFamily = TechMonoFont,
+                                        modifier = Modifier
+                                            .weight(0.95f)
+                                            .heightIn(min = 165.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(pal.bg)
+                                            .border(1.dp, pal.border, RoundedCornerShape(4.dp))
+                                            .padding(10.dp)
+                                    )
+                                    CircuitPreviewCanvas(
+                                        lessonKey = l.key,
+                                        pal = pal,
+                                        modifier = Modifier
+                                            .weight(1.25f)
+                                            .testTag("lesson_preview_${l.key}")
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(10.dp))
-                            Pill("Try it", true, pal) {
+                            Pill(s.loadCircuit, true, pal) {
                                 if (l.mode == Mode.FULL && !perms.canUseFullMode) {
-                                    Toast.makeText(ctx, "Permission disabled by Organization: Full mode", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(ctx, s.permDisabledFull, Toast.LENGTH_SHORT).show()
                                 } else {
                                     val c = Circuit()
                                     buildDemo(c, l.key)
@@ -438,13 +600,14 @@ fun HomeScreen(
                     username = username,
                     pal = pal,
                     onTeamChanged = { version++ },
+                    onPermissionsChanged = onPermissionsChanged,
                     onOpenTeamProject = { proj ->
                         if (proj.ownerUsername.equals(username, ignoreCase = true)) {
                             open(proj.projectName, proj.data)
                         } else {
                             Toast.makeText(
                                 ctx,
-                                "Viewing ${proj.ownerUsername}'s public project: ${proj.projectName}. Tap Save to keep a copy.",
+                                s.viewingPublicProjectToast(proj.ownerUsername, proj.projectName),
                                 Toast.LENGTH_LONG
                             ).show()
                             open("", proj.data)
@@ -463,43 +626,53 @@ fun HomeScreen(
                         .navigationBarsPadding()
                         .padding(start = 16.dp, end = 16.dp, bottom = 84.dp)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(pal.ink)
+                        .clip(controlShape)
+                        .background(pal.card)
+                        .border(1.dp, pal.primary, controlShape)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Deleted '${snap.name}'",
-                        color = pal.bg,
+                        s.deletedBanner(snap.name),
+                        color = pal.ink,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
                         onClick = {
-                            store.save(snap.name, snap.data)
-                            store.setProjectPublic(snap.name, snap.isPublic)
-                            store.recordOrgUserActivity(
-                                actorUsername = username,
-                                title = "Restored Project",
-                                detail = "Restored deleted circuit '${snap.name}'.",
-                                type = NotificationType.SYSTEM
-                            )
-                            deletedSnapshot = null
-                            version++
-                            Toast.makeText(ctx, "Restored '${snap.name}'", Toast.LENGTH_SHORT).show()
+                            val doRestore = {
+                                store.save(snap.name, snap.data)
+                                if (!isGuest) {
+                                    store.setProjectPublic(snap.name, snap.isPublic)
+                                    store.recordOrgUserActivity(
+                                        actorUsername = username,
+                                        title = "Restored Project",
+                                        detail = "Restored deleted circuit '${snap.name}'.",
+                                        type = NotificationType.SYSTEM
+                                    )
+                                }
+                                deletedSnapshot = null
+                                version++
+                                Toast.makeText(ctx, s.restoredToast(snap.name), Toast.LENGTH_SHORT).show()
+                            }
+                            if (store.canSaveForCurrentMode()) {
+                                doRestore()
+                            } else {
+                                onRequireFileSaveAuth { doRestore() }
+                            }
                         },
                         modifier = Modifier.testTag("undo_delete_project_button")
                     ) {
                         Icon(Icons.Default.Undo, contentDescription = null, tint = pal.primary, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("UNDO", color = pal.primary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
+                        Text(s.undoUpper, color = pal.primary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                     }
                     IconButton(
                         onClick = { deletedSnapshot = null },
                         modifier = Modifier.size(28.dp)
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Dismiss", tint = pal.bg.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.Close, contentDescription = s.close, tint = pal.sub, modifier = Modifier.size(16.dp))
                     }
                 }
             }
@@ -511,27 +684,27 @@ fun HomeScreen(
                     .align(Alignment.BottomEnd)
                     .navigationBarsPadding()
                     .padding(20.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(pal.brand)
+                    .clip(controlShape)
+                    .background(pal.primary)
                     .clickable {
                         if (perms.canCreateProject) {
                             chooser = true
                         } else {
-                            Toast.makeText(ctx, "Permission disabled by Organization: Create project", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, s.permDisabledCreate, Toast.LENGTH_SHORT).show()
                         }
                     }
-                    .padding(horizontal = 22.dp, vertical = 14.dp)
+                    .padding(horizontal = 18.dp, vertical = 13.dp)
                     .testTag("new_project_button"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (!perms.canCreateProject) {
-                    Icon(Icons.Default.Lock, contentDescription = "Locked", tint = Color.White, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Lock, contentDescription = s.locked, tint = Color.White, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(
-                    "+ New project",
+                    s.newProjectFab,
                     color = Color.White,
-                    fontSize = 15.sp,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -549,7 +722,7 @@ fun HomeScreen(
                 if (perms.canImport) {
                     showImportDialog = true
                 } else {
-                    Toast.makeText(ctx, "Permission disabled by Organization: Import", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, s.permDisabledImport, Toast.LENGTH_SHORT).show()
                 }
             },
             onPick = { key, mode ->
@@ -568,7 +741,7 @@ fun HomeScreen(
             onImportByKey = { key ->
                 val data = store.importByKey(key)
                 if (data == null) {
-                    "No circuit found for key $key."
+                    s.noCircuitForKey(key)
                 } else {
                     importedData = data
                     importedDefaultName = "Shared $key"
@@ -587,34 +760,44 @@ fun HomeScreen(
 
     if (nameStep) {
         val tpl = lessons.firstOrNull { it.key == templateKey }
-        val initial = if (importedData != null) importedDefaultName else (tpl?.name ?: "")
-        NameDialog("Project name", initial, pal, {
+        val initial = if (importedData != null) importedDefaultName else (tpl?.localizedName(s) ?: "")
+        NameDialog(s.projectNameTitle, initial, pal, {
             nameStep = false
             importedData = null
         }) { n ->
-            nameStep = false
-            chooser = false
-            val name = n.ifBlank { "Untitled ${names.size + 1}" }
-            circuit.clearAll()
+            val name = n.ifBlank { "${s.untitledPrefix} ${names.size + 1}" }
             val pendingImport = importedData
-            if (pendingImport != null) {
-                circuit.load(pendingImport)
-                importedData = null
-            } else {
-                circuit.mode1 = pickedMode
-                templateKey?.let { buildDemo(circuit, it) }
+            val pendingTemplate = templateKey
+            val pendingMode = pickedMode
+            val finalizeCreateAndSave: () -> Unit = {
+                nameStep = false
+                chooser = false
+                circuit.clearAll()
+                if (pendingImport != null) {
+                    circuit.load(pendingImport)
+                    importedData = null
+                } else {
+                    circuit.mode1 = pendingMode
+                    pendingTemplate?.let { buildDemo(circuit, it) }
+                }
+                history.clear()
+                app.name = name
+                app.screen = "editor"
+                store.save(name, circuit.serialize())
+                store.recordOrgUserActivity(
+                    actorUsername = username,
+                    title = "Created Project",
+                    detail = "Created circuit '$name'.",
+                    type = NotificationType.SYSTEM
+                )
+                version++
             }
-            history.clear()
-            app.name = name
-            app.screen = "editor"
-            store.save(name, circuit.serialize())
-            store.recordOrgUserActivity(
-                actorUsername = username,
-                title = "Created Project",
-                detail = "Created circuit '$name'.",
-                type = NotificationType.SYSTEM
-            )
-            version++
+            if (store.canSaveForCurrentMode()) {
+                finalizeCreateAndSave()
+            } else {
+                nameStep = false
+                onRequireFileSaveAuth { finalizeCreateAndSave() }
+            }
         }
     }
 
@@ -622,21 +805,43 @@ fun HomeScreen(
         SettingsDialog(
             username = username,
             userRole = userRole,
-            isLoggedIn = true,
+            isLoggedIn = !isGuest,
             dark = pal.dark,
             showGrid = showGrid,
+            followSystem = followSystem,
+            selectedLanguage = selectedLanguage,
             selectedPalette = selectedPalette,
             storageMode = storageMode,
             externalFolderName = externalFolderName,
+            fileSaveAuthorized = fileSaveAuthorized,
+            hasExternalFolderPerm = hasExternalFolderPerm,
+            notifPermissionGranted = notifPermissionGranted,
+            cameraPermissionGranted = cameraPermissionGranted,
+            micPermissionGranted = micPermissionGranted,
+            skipFileRec = skipFileRec,
+            skipNotifRec = skipNotifRec,
+            skipCameraRec = skipCameraRec,
+            skipMicRec = skipMicRec,
             pal = pal,
             onToggleDark = { onTheme() },
             onToggleGrid = onToggleGrid,
+            onToggleFollowSystem = onToggleFollowSystem,
+            onSelectLanguage = onSelectLanguage,
             onSelectPalette = onSelectPalette,
             onSelectStorageMode = { mode ->
                 onSelectStorageMode(mode)
                 version++
             },
             onPickExternalFolder = onPickExternalFolder,
+            onAuthorizeFileAccess = onAuthorizeFileAccess,
+            onRevokeFileAccess = {
+                onRevokeFileAccess()
+                version++
+            },
+            onRequestNotificationPermission = onRequestNotificationPermission,
+            onRequestCameraPermission = onRequestCameraPermission,
+            onRequestMicrophonePermission = onRequestMicrophonePermission,
+            onSkipRecommendation = onSkipRecommendation,
             onOpenAvatarPicker = {
                 showSettings = false
                 showAvatarPicker = true
@@ -648,6 +853,10 @@ fun HomeScreen(
             onSwitchUser = {
                 showSettings = false
                 showSwitchUser = true
+            },
+            onSignIn = {
+                showSettings = false
+                onRequireLogin()
             },
             onOpenTerms = { showTerms = true },
             onOpenCredits = { showCredits = true },
@@ -687,6 +896,8 @@ fun HomeScreen(
         NotificationsDialog(
             notifications = notifications,
             pal = pal,
+            notifPermissionGranted = notifPermissionGranted,
+            onRequestNotificationPermission = onRequestNotificationPermission,
             onMarkAllRead = {
                 store.markAllNotificationsRead(username)
                 version++
@@ -728,7 +939,7 @@ fun HomeScreen(
             ownerAccount = userAcct,
             onCopyKey = { k ->
                 clipboard.setText(AnnotatedString(k))
-                Toast.makeText(ctx, "Copied organization key", Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, s.copiedOrgKeyToast, Toast.LENGTH_SHORT).show()
             },
             onMembersUpdated = { version++ },
             onClose = { showOrgPanel = false }
@@ -747,14 +958,36 @@ fun LoginScreen(
     storageMode: StorageMode,
     externalFolderName: String,
     showGrid: Boolean,
+    followSystem: Boolean,
+    selectedLanguage: AppLanguage,
+    fileSaveAuthorized: Boolean = false,
+    hasExternalFolderPerm: Boolean = false,
+    notifPermissionGranted: Boolean = true,
+    cameraPermissionGranted: Boolean = false,
+    micPermissionGranted: Boolean = false,
+    skipFileRec: Boolean = false,
+    skipNotifRec: Boolean = false,
+    skipCameraRec: Boolean = false,
+    skipMicRec: Boolean = false,
     onTheme: () -> Unit,
     onToggleGrid: (Boolean) -> Unit,
+    onToggleFollowSystem: (Boolean) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onQuickToggleLanguage: () -> Unit,
     onSelectPalette: (AppPalette) -> Unit,
     onSelectStorageMode: (StorageMode) -> Unit,
     onPickExternalFolder: () -> Unit,
+    onAuthorizeFileAccess: () -> Unit = {},
+    onRevokeFileAccess: () -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {},
+    onRequestCameraPermission: () -> Unit = {},
+    onRequestMicrophonePermission: () -> Unit = {},
+    onSkipRecommendation: (SecurityRecommendation) -> Unit = {},
     onBackToSplash: () -> Unit,
+    onContinueAsGuest: () -> Unit,
     onAuthenticated: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
 
@@ -806,18 +1039,19 @@ fun LoginScreen(
             .background(pal.bg)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(20.dp),
+            .padding(16.dp),
         contentAlignment = Alignment.Center
     ) {
-        val shape = RoundedCornerShape(26.dp)
+        val shape = RoundedCornerShape(8.dp)
+        val fieldShape = RoundedCornerShape(6.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
                 .background(pal.card)
-                .border(1.dp, pal.grid, shape)
+                .border(1.dp, pal.border, shape)
                 .verticalScroll(rememberScrollState())
-                .padding(22.dp),
+                .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Row(
@@ -825,34 +1059,58 @@ fun LoginScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(onClick = onBackToSplash) {
-                    Text("‹ Guide", color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                TextButton(onClick = onBackToSplash, shape = fieldShape) {
+                    Text(s.backToGuide, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         Modifier
-                            .size(36.dp)
-                            .clip(CircleShape)
+                            .height(36.dp)
+                            .clip(fieldShape)
                             .background(pal.bg)
-                            .border(1.dp, pal.grid, CircleShape)
-                            .clickable(onClick = onTheme),
+                            .border(1.dp, pal.border, fieldShape)
+                            .clickable(onClick = onQuickToggleLanguage)
+                            .padding(horizontal = 10.dp)
+                            .testTag("login_lang_toggle_button"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(if (pal.dark) "☀" else "☾", color = pal.ink, fontSize = 16.sp)
+                        Text(
+                            s.quickLangBadge,
+                            color = pal.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                     Spacer(Modifier.width(8.dp))
                     Box(
                         Modifier
                             .size(36.dp)
-                            .clip(CircleShape)
+                            .clip(fieldShape)
                             .background(pal.bg)
-                            .border(1.dp, pal.grid, CircleShape)
+                            .border(1.dp, pal.border, fieldShape)
+                            .clickable(onClick = onTheme),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (pal.dark) Icons.Default.LightMode else Icons.Default.DarkMode,
+                            contentDescription = s.toggleThemeDesc,
+                            tint = pal.ink,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .clip(fieldShape)
+                            .background(pal.bg)
+                            .border(1.dp, pal.border, fieldShape)
                             .clickable { showSettings = true },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Settings,
-                            contentDescription = "Settings",
+                            contentDescription = s.settingsDesc,
                             tint = pal.ink,
                             modifier = Modifier.size(18.dp)
                         )
@@ -862,9 +1120,10 @@ fun LoginScreen(
 
             Box(
                 Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(pal.brand),
+                    .size(52.dp)
+                    .clip(fieldShape)
+                    .background(pal.bg)
+                    .border(1.dp, pal.border, fieldShape),
                 contentAlignment = Alignment.Center
             ) {
                 AndroidView(
@@ -875,14 +1134,14 @@ fun LoginScreen(
                         }
                     },
                     modifier = Modifier
-                        .size(64.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(4.dp))
                 )
             }
             Spacer(Modifier.height(10.dp))
-            Text("Logic Lab", color = pal.ink, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(s.appName, color = pal.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
-                if (isRegister) "Create your workspace account" else "Sign in with Username or Email",
+                if (isRegister) s.createWorkspaceAccount else s.signInWithUserOrEmail,
                 color = pal.sub,
                 fontSize = 13.sp
             )
@@ -891,26 +1150,29 @@ fun LoginScreen(
 
             // Role Radio Buttons: User vs Organization (shown in BOTH Login and Register)
             Text(
-                "Account Role",
+                s.accountRole,
                 color = pal.ink,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(8.dp))
+            val roleOptions = listOf(
+                UserRole.USER to s.roleUser,
+                UserRole.ORGANIZATION to s.roleOrganization
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                ROLE_OPTIONS.forEach { (role, label) ->
+                roleOptions.forEach { (role, label) ->
                     val picked = selectedRole == role
-                    val cardShape = RoundedCornerShape(14.dp)
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(cardShape)
+                            .clip(fieldShape)
                             .background(if (picked) pal.primary.copy(alpha = 0.14f) else pal.bg)
-                            .border(1.5.dp, if (picked) pal.primary else pal.grid, cardShape)
+                            .border(1.dp, if (picked) pal.primary else pal.border, fieldShape)
                             .selectable(
                                 selected = picked,
                                 onClick = { selectedRole = role; error = null },
@@ -934,7 +1196,7 @@ fun LoginScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                if (role == UserRole.ORGANIZATION) "Owner & team" else "Standard / Emp#",
+                                if (role == UserRole.ORGANIZATION) s.roleOrgSub else s.roleUserSub,
                                 color = pal.sub,
                                 fontSize = 10.sp
                             )
@@ -952,14 +1214,14 @@ fun LoginScreen(
                 label = {
                     Text(
                         when {
-                            !isRegister -> "Username or Email"
-                            selectedRole == UserRole.ORGANIZATION -> "Owner Username"
-                            else -> "Username"
+                            !isRegister -> s.usernameOrEmail
+                            selectedRole == UserRole.ORGANIZATION -> s.ownerUsername
+                            else -> s.usernameLabel
                         }
                     )
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = fieldShape,
                 modifier = Modifier.fillMaxWidth().testTag("username_input")
             )
 
@@ -980,36 +1242,36 @@ fun LoginScreen(
                             otpInput = ""
                             error = null
                         },
-                        label = { Text("Email Address") },
+                        label = { Text(s.emailAddress) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = pal.primary) },
                         trailingIcon = {
                             if (emailVerified) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = "Verified", tint = OnlineGreen)
+                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = OnlineGreen)
                             }
                         },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = fieldShape,
                         modifier = Modifier.weight(1f).testTag("register_email_input")
                     )
                     Button(
                         onClick = {
                             if (!isValidEmail(email)) {
-                                error = "Enter a valid email address first (e.g. name@domain.com)."
+                                error = s.enterValidEmailFirst
                             } else {
                                 val code = generateOtpCode()
                                 sentOtp = code
                                 emailVerified = false
                                 otpInput = ""
                                 error = null
-                                Toast.makeText(ctx, "OTP Code sent to ${email.trim()}: $code", Toast.LENGTH_LONG).show()
+                                Toast.makeText(ctx, s.otpSentToast(email.trim(), code), Toast.LENGTH_LONG).show()
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = pal.secondary),
-                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
+                        shape = fieldShape,
                         modifier = Modifier.height(52.dp).testTag("send_otp_button")
                     ) {
-                        Text(if (sentOtp == null) "Send OTP" else "Resend", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(if (sentOtp == null) s.sendOtp else s.resendOtp, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -1018,17 +1280,17 @@ fun LoginScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 10.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(fieldShape)
                             .background(pal.primary.copy(alpha = 0.1f))
-                            .border(1.dp, pal.primary, RoundedCornerShape(14.dp))
+                            .border(1.dp, pal.primary, fieldShape)
                             .padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            "Test OTP for ${email.trim()}: ${sentOtp ?: ""}",
+                            s.testOtpBanner(email.trim(), sentOtp ?: ""),
                             color = pal.primary,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = if (s.isArabic) null else TechMonoFont,
                             fontSize = 13.sp,
                             modifier = Modifier.testTag("otp_banner_text")
                         )
@@ -1039,8 +1301,9 @@ fun LoginScreen(
                             OutlinedTextField(
                                 value = otpInput,
                                 onValueChange = { v -> otpInput = v.filter { it.isDigit() }.take(6); error = null },
-                                label = { Text("Enter 6-digit OTP") },
+                                label = { Text(s.enterSixDigitOtp) },
                                 singleLine = true,
+                                shape = fieldShape,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 modifier = Modifier.weight(1f).testTag("otp_code_input")
                             )
@@ -1049,16 +1312,16 @@ fun LoginScreen(
                                     if (otpInput == sentOtp) {
                                         emailVerified = true
                                         error = null
-                                        Toast.makeText(ctx, "Email verified!", Toast.LENGTH_SHORT).show()
+                                        Toast.makeText(ctx, s.emailVerifiedToast, Toast.LENGTH_SHORT).show()
                                     } else {
-                                        error = "Incorrect OTP code. Check the banner above."
+                                        error = s.incorrectOtp
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = fieldShape,
                                 modifier = Modifier.height(50.dp).testTag("verify_otp_button")
                             ) {
-                                Text("Verify", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text(s.verify, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
                     }
@@ -1070,13 +1333,13 @@ fun LoginScreen(
             OutlinedTextField(
                 value = password,
                 onValueChange = { password = it; error = null },
-                label = { Text("Password") },
+                label = { Text(s.passwordLabel) },
                 singleLine = true,
-                shape = RoundedCornerShape(14.dp),
+                shape = fieldShape,
                 visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
                     TextButton(onClick = { showPass = !showPass }) {
-                        Text(if (showPass) "Hide" else "Show", color = pal.primary, fontSize = 12.sp)
+                        Text(if (showPass) s.hide else s.show, color = pal.primary, fontSize = 12.sp)
                     }
                 },
                 modifier = Modifier.fillMaxWidth().testTag("password_input")
@@ -1086,7 +1349,7 @@ fun LoginScreen(
             if (isRegister && selectedRole == UserRole.USER) {
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "Select Plan",
+                    s.selectPlan,
                     color = pal.ink,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -1099,13 +1362,18 @@ fun LoginScreen(
                 ) {
                     USER_PLANS.forEach { plan ->
                         val picked = selectedPlan == plan
-                        val cardShape = RoundedCornerShape(12.dp)
+                        val planLabel = when (plan) {
+                            "Basic" -> s.planBasic
+                            "Standard" -> s.planStandard
+                            "Premium" -> s.planPremium
+                            else -> plan
+                        }
                         Column(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(cardShape)
+                                .clip(fieldShape)
                                 .background(if (picked) pal.primary.copy(alpha = 0.14f) else pal.bg)
-                                .border(1.dp, if (picked) pal.primary else pal.grid, cardShape)
+                                .border(1.dp, if (picked) pal.primary else pal.border, fieldShape)
                                 .selectable(
                                     selected = picked,
                                     onClick = { selectedPlan = plan },
@@ -1121,7 +1389,7 @@ fun LoginScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                plan,
+                                planLabel,
                                 color = if (picked) pal.primary else pal.ink,
                                 fontSize = 12.sp,
                                 fontWeight = if (picked) FontWeight.Bold else FontWeight.Normal
@@ -1136,11 +1404,12 @@ fun LoginScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Age", color = pal.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(s.ageLabel, color = pal.ink, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        "${age.toInt()} years",
+                        "${age.toInt()} ${s.yearsUnit}",
                         color = pal.primary,
                         fontSize = 13.sp,
+                        fontFamily = if (s.isArabic) null else TechMonoFont,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -1151,7 +1420,7 @@ fun LoginScreen(
                     colors = SliderDefaults.colors(
                         thumbColor = pal.primary,
                         activeTrackColor = pal.primary,
-                        inactiveTrackColor = pal.grid
+                        inactiveTrackColor = pal.border
                     ),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1161,37 +1430,40 @@ fun LoginScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(fieldShape)
                         .background(pal.bg)
-                        .border(1.dp, pal.grid, RoundedCornerShape(16.dp))
+                        .border(1.dp, pal.border, fieldShape)
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Business, contentDescription = null, tint = pal.primary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Organization Information", color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text(s.orgInfoTitle, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }
 
                     OutlinedTextField(
                         value = orgName,
                         onValueChange = { orgName = it; error = null },
-                        label = { Text("Organization Name") },
+                        label = { Text(s.orgNameLabel) },
                         singleLine = true,
+                        shape = fieldShape,
                         modifier = Modifier.fillMaxWidth().testTag("org_name_input")
                     )
                     OutlinedTextField(
                         value = orgDepartment,
                         onValueChange = { orgDepartment = it; error = null },
-                        label = { Text("Department / Field") },
+                        label = { Text(s.orgDepartmentLabel) },
                         singleLine = true,
+                        shape = fieldShape,
                         modifier = Modifier.fillMaxWidth().testTag("org_department_input")
                     )
                     OutlinedTextField(
                         value = orgContact,
                         onValueChange = { orgContact = it; error = null },
-                        label = { Text("Contact / Location") },
+                        label = { Text(s.orgContactLabel) },
                         singleLine = true,
+                        shape = fieldShape,
                         modifier = Modifier.fillMaxWidth().testTag("org_contact_input")
                     )
 
@@ -1199,9 +1471,9 @@ fun LoginScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(fieldShape)
                             .background(pal.card)
-                            .border(1.dp, pal.primary, RoundedCornerShape(12.dp))
+                            .border(1.dp, pal.primary, fieldShape)
                             .padding(10.dp)
                     ) {
                         Row(
@@ -1212,10 +1484,10 @@ fun LoginScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.Key, contentDescription = null, tint = pal.primary, modifier = Modifier.size(15.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Organization Key (Test)", color = pal.sub, fontSize = 11.sp)
+                                Text(s.orgKeyTestLabel, color = pal.sub, fontSize = 11.sp)
                             }
                             TextButton(onClick = { generatedOrgKey = generateOrgKey() }) {
-                                Text("New Key", color = pal.secondary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(s.newKeyBtn, color = pal.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                         Row(
@@ -1227,14 +1499,14 @@ fun LoginScreen(
                                 color = pal.primary,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = TechMonoFont,
                                 modifier = Modifier.weight(1f).testTag("org_key_text")
                             )
                             IconButton(onClick = {
                                 clipboard.setText(AnnotatedString(generatedOrgKey))
-                                Toast.makeText(ctx, "Copied $generatedOrgKey", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(ctx, "${s.copied} $generatedOrgKey", Toast.LENGTH_SHORT).show()
                             }) {
-                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy Key", tint = pal.primary, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Default.ContentCopy, contentDescription = s.copy, tint = pal.primary, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -1250,14 +1522,15 @@ fun LoginScreen(
                                 syncRoleListCount(count)
                             }
                         },
-                        label = { Text("Number of Accounts (1–20)") },
+                        label = { Text(s.accountCountLabel) },
                         singleLine = true,
+                        shape = fieldShape,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier.fillMaxWidth().testTag("org_account_count_input")
                     )
 
                     Text(
-                        "Assign Roles for Default Emp# Accounts (${memberRoles.size})",
+                        s.assignRolesHeader(memberRoles.size),
                         color = pal.ink,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
@@ -1266,8 +1539,9 @@ fun LoginScreen(
                         OutlinedTextField(
                             value = roleVal,
                             onValueChange = { memberRoles[idx] = it },
-                            label = { Text("Emp#${idx + 1} Role") },
+                            label = { Text(s.empRoleLabel(idx + 1)) },
                             singleLine = true,
+                            shape = fieldShape,
                             modifier = Modifier.fillMaxWidth().testTag("org_role_input_$idx")
                         )
                     }
@@ -1279,7 +1553,7 @@ fun LoginScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(fieldShape)
                     .padding(vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1290,14 +1564,14 @@ fun LoginScreen(
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    "I agree to the ",
+                    s.agreePrefix,
                     color = pal.sub,
                     fontSize = 12.sp,
                     modifier = Modifier.clickable { agreedToTerms = !agreedToTerms; error = null }
                 )
                 Text(
-                    "Terms & Conditions",
-                    color = pal.secondary,
+                    s.termsAndConditions,
+                    color = pal.primary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     textDecoration = TextDecoration.Underline,
@@ -1315,18 +1589,18 @@ fun LoginScreen(
             Button(
                 onClick = {
                     if (!agreedToTerms) {
-                        error = "Please agree to the Terms & Conditions first."
+                        error = s.agreeTermsError
                         return@Button
                     }
                     if (isRegister) {
                         if (!emailVerified) {
-                            error = "Please send and verify the 6-digit email OTP first."
+                            error = s.verifyOtpFirstError
                             return@Button
                         }
                         if (selectedRole == UserRole.USER) {
-                            val (ok, err) = store.registerUser(identifier, email, password, selectedPlan, age.toInt())
+                            val (ok, err) = store.registerUser(identifier, email, password, selectedPlan, age.toInt(), ar = s.isArabic)
                             if (ok) {
-                                store.login(identifier, password, UserRole.USER)
+                                store.login(identifier, password, UserRole.USER, ar = s.isArabic)
                                 onAuthenticated()
                             } else {
                                 error = err
@@ -1334,7 +1608,7 @@ fun LoginScreen(
                         } else {
                             val count = accountCountText.toIntOrNull()?.coerceIn(1, 20)
                             if (count == null) {
-                                error = "Enter a valid number of organization accounts (1–20)."
+                                error = s.invalidAccountCountError
                                 return@Button
                             }
                             syncRoleListCount(count)
@@ -1346,32 +1620,54 @@ fun LoginScreen(
                                 orgDepartment = orgDepartment,
                                 orgContact = orgContact,
                                 memberRoles = memberRoles.toList(),
-                                orgKey = generatedOrgKey
+                                orgKey = generatedOrgKey,
+                                ar = s.isArabic
                             )
                             if (createdMembers != null) {
-                                store.login(identifier, password, UserRole.ORGANIZATION)
+                                store.login(identifier, password, UserRole.ORGANIZATION, ar = s.isArabic)
                                 orgProvisionSummary = generatedOrgKey to createdMembers
                             } else {
                                 error = err
                             }
                         }
                     } else {
-                        when (val res = store.login(identifier, password, selectedRole)) {
+                        when (val res = store.login(identifier, password, selectedRole, ar = s.isArabic)) {
                             is LoginResult.Success -> onAuthenticated()
                             is LoginResult.Error -> error = res.message
                         }
                     }
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
-                shape = RoundedCornerShape(14.dp),
+                shape = fieldShape,
                 modifier = Modifier.fillMaxWidth().height(48.dp).testTag("login_submit_button")
             ) {
                 Text(
-                    if (isRegister) "Create ${if (selectedRole == UserRole.ORGANIZATION) "Organization" else "User"} Account"
-                    else "Login as ${if (selectedRole == UserRole.ORGANIZATION) "Organization" else "User"}",
+                    when {
+                        isRegister && selectedRole == UserRole.ORGANIZATION -> s.createOrgAccount
+                        isRegister -> s.createUserAccount
+                        selectedRole == UserRole.ORGANIZATION -> s.loginAsOrg
+                        else -> s.loginAsUser
+                    },
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.sp
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = onContinueAsGuest,
+                border = BorderStroke(1.dp, pal.border),
+                shape = fieldShape,
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = pal.bg),
+                modifier = Modifier.fillMaxWidth().height(46.dp).testTag("continue_guest_button")
+            ) {
+                Text(
+                    s.continueAsGuest,
+                    color = pal.ink,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
                 )
             }
 
@@ -1379,14 +1675,14 @@ fun LoginScreen(
 
             TextButton(onClick = { isRegister = !isRegister; error = null }) {
                 Text(
-                    if (isRegister) "Already have an account? Login" else "New here? Create an account",
-                    color = pal.secondary,
+                    if (isRegister) s.alreadyHaveAccount else s.newHereCreateAccount,
+                    color = pal.primary,
                     fontSize = 13.sp
                 )
             }
 
             Text(
-                text = "Developer Credits",
+                text = s.developerCredits,
                 color = pal.primary,
                 fontSize = 12.sp,
                 textDecoration = TextDecoration.Underline,
@@ -1404,16 +1700,17 @@ fun LoginScreen(
                 onAuthenticated()
             },
             containerColor = pal.card,
-            title = { Text("Organization Created!", color = pal.ink, fontWeight = FontWeight.Bold) },
+            shape = RoundedCornerShape(8.dp),
+            title = { Text(s.orgCreatedTitle, color = pal.ink, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Your 12-character Organization Key:", color = pal.sub, fontSize = 12.sp)
+                    Text(s.orgCreatedKeyLabel, color = pal.sub, fontSize = 12.sp)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(6.dp))
                             .background(pal.bg)
-                            .border(1.dp, pal.primary, RoundedCornerShape(12.dp))
+                            .border(1.dp, pal.primary, RoundedCornerShape(6.dp))
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1421,29 +1718,29 @@ fun LoginScreen(
                             key,
                             color = pal.primary,
                             fontWeight = FontWeight.ExtraBold,
-                            fontFamily = FontFamily.Monospace,
+                            fontFamily = TechMonoFont,
                             fontSize = 15.sp,
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(onClick = {
                             clipboard.setText(AnnotatedString(key))
-                            Toast.makeText(ctx, "Copied $key", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, "${s.copied} $key", Toast.LENGTH_SHORT).show()
                         }) {
-                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy Key", tint = pal.primary, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.ContentCopy, contentDescription = s.copy, tint = pal.primary, modifier = Modifier.size(18.dp))
                         }
                     }
-                    Text("Provisioned Employee Accounts:", color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    Text(s.provisionedEmployeesLabel, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     LazyColumn(modifier = Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(members, key = { it.username }) { m ->
                             Text(
-                                "${m.username} (${m.customRoleTitle}) • Pass: ${m.password}",
+                                "${m.username} (${m.customRoleTitle}) | ${m.password}",
                                 color = pal.sub,
                                 fontSize = 12.sp,
-                                fontFamily = FontFamily.Monospace
+                                fontFamily = TechMonoFont
                             )
                         }
                     }
-                    Text("You can edit all usernames, passwords, ages & permissions anytime in Settings.", color = pal.sub, fontSize = 11.sp)
+                    Text(s.orgProvisionHint, color = pal.sub, fontSize = 11.sp)
                 }
             },
             confirmButton = {
@@ -1451,7 +1748,7 @@ fun LoginScreen(
                     orgProvisionSummary = null
                     onAuthenticated()
                 }) {
-                    Text("Continue", color = pal.primary, fontWeight = FontWeight.Bold)
+                    Text(s.continueBtn, color = pal.primary, fontWeight = FontWeight.Bold)
                 }
             }
         )
@@ -1464,17 +1761,37 @@ fun LoginScreen(
             isLoggedIn = false,
             dark = pal.dark,
             showGrid = showGrid,
+            followSystem = followSystem,
+            selectedLanguage = selectedLanguage,
             selectedPalette = selectedPalette,
             storageMode = storageMode,
             externalFolderName = externalFolderName,
+            fileSaveAuthorized = fileSaveAuthorized,
+            hasExternalFolderPerm = hasExternalFolderPerm,
+            notifPermissionGranted = notifPermissionGranted,
+            cameraPermissionGranted = cameraPermissionGranted,
+            micPermissionGranted = micPermissionGranted,
+            skipFileRec = skipFileRec,
+            skipNotifRec = skipNotifRec,
+            skipCameraRec = skipCameraRec,
+            skipMicRec = skipMicRec,
             pal = pal,
             onToggleDark = { onTheme() },
             onToggleGrid = onToggleGrid,
+            onToggleFollowSystem = onToggleFollowSystem,
+            onSelectLanguage = onSelectLanguage,
             onSelectPalette = onSelectPalette,
             onSelectStorageMode = onSelectStorageMode,
             onPickExternalFolder = onPickExternalFolder,
+            onAuthorizeFileAccess = onAuthorizeFileAccess,
+            onRevokeFileAccess = onRevokeFileAccess,
+            onRequestNotificationPermission = onRequestNotificationPermission,
+            onRequestCameraPermission = onRequestCameraPermission,
+            onRequestMicrophonePermission = onRequestMicrophonePermission,
+            onSkipRecommendation = onSkipRecommendation,
             onOpenOrganizationPanel = {},
             onSwitchUser = {},
+            onSignIn = { showSettings = false },
             onOpenTerms = { showTerms = true },
             onOpenCredits = { showCredits = true },
             onLogout = { showSettings = false },
