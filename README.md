@@ -141,26 +141,28 @@ app/src/main/java/com/legendAhmed/logiclab/
         └── Type.kt                  # Typography definitions
         
 ```
-### How the Simulation Engine Works (`Model.kt`)
+### How the Simulation Engine Works (`core/simulation/`)
 
-1. **Digital Solver (`settleDigital`):** Uses a Disjoint-Set (`Nets`) structure to merge connected pins into electrical nets and iteratively evaluates IC gate units (`memo[14]`) until outputs converge—allowing sequential feedback circuits like **SR Latches** to hold state reliably.
+1. **Digital Solver (`CircuitEngine.settleDigital`):** Uses a Disjoint-Set (`Nets`) structure with path compression to merge connected pins into electrical nets and iteratively evaluates IC gate units (`memo[14]`) until outputs converge—allowing sequential feedback circuits such as **SR Latches and Master-Slave Flip-Flops** to hold state reliably.
 
-2. **Analog Solver (`settleAnalog`):** Builds a conductance matrix $A$ and current source vector $b$ using **Modified Nodal Analysis (MNA)** and solves $Ax = b$ via **Gaussian elimination with partial pivoting (`solve`)**, iteratively resolving non-linear junctions (diodes, LEDs, and BJT base-emitter junctions).
+2. **Analog Solver (`CircuitEngine.settleAnalog`):** Builds a conductance matrix $A$ and current source vector $b$ using Modified Nodal Analysis (MNA) and solves $Ax = b$ via Gaussian elimination with partial pivoting (`solve`), iteratively resolving non-linear junctions (diodes, LEDs, and NPN/PNP BJT junctions) and flagging overcurrent/overvoltage conditions.
+
+3.**Truth Table Solver (`TruthTableEngine.buildTruthTable`):** Snapshots existing input states, evaluates requested 64-row slices using `BigInteger` bitmasks across all input sources, and restores original states cleanly after settling.
 
 
 ## 🛠️ Tech Stack
 
-* **Language:** Kotlin
+* **Language:** Kotlin `2.2.10`
 
-* **UI Framework:** Jetpack Compose (Material Design 3)
+* **UI Framework:** Jetpack Compose (BOM `2026.02.01`, Material Design 3 `1.5.0`, Navigation Compose `2.10.1`)
 
-* **Graphics & Gestures:** Compose `Canvas`, `DrawScope`, `TextMeasurer`, `withTransform`, `pointerInput`
+* **Graphics & Gestures:** Compose `Canvas`, `DrawScope`, `TextMeasurer`, `withTransform`, `pointerInput`, `awaitEachGesture`
 
-* **Concurrency:** Kotlin Coroutines (`LaunchedEffect` for real-time clock pulses)
+* **Concurrency & Media:** Kotlin Coroutines (`Channel` write serialization, `LaunchedEffect` clocks), Android `MediaRecorder` / `MediaPlayer`, `FileProvider`
 
-* **Local Storage:** Android `SharedPreferences`
+* **Local Persistence:** Jetpack `DataStore<Preferences>` (`1.1.7`) with automatic `SharedPreferencesMigration` + Android Storage Access Framework (SAF)
 
-* **Minimum SDK:** Android 7.0 (API 24) / Target SDK 35
+* **Build & SDK:** AGP 9.5.3 | Minimum SDK 26 (Android 8.0) | Target & Compile SDK 37
 
 ## 🚀 Getting Started
 
