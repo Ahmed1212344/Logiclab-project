@@ -813,7 +813,11 @@ fun SettingsDialog(
             title = { Text(s.deleteAccountTitle, color = Danger, fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    s.deleteAccountConfirm(username),
+                    if (userRole == UserRole.ORGANIZATION) {
+                        s.deleteOrgAccountConfirm(username)
+                    } else {
+                        s.deleteAccountConfirm(username)
+                    },
                     color = pal.sub,
                     fontSize = 13.sp,
                     lineHeight = 18.sp

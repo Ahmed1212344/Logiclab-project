@@ -102,6 +102,13 @@ interface AppStrings {
     val orgDepartmentLabel: String
     val orgContactLabel: String
     val orgKeyTestLabel: String
+    val orgKeyLoginLabel: String
+    val orgKeyLoginHint: String
+    val orgKeyRequiredError: String
+    val enrollKeyGenLabel: String
+    val enrollToOrgOption: String
+    val enrollToOrgDesc: String
+    val enrollKeyLabel: String
     val newKeyBtn: String
     val accountCountLabel: String
     val assignRolesHeader: (Int) -> String
@@ -121,6 +128,7 @@ interface AppStrings {
     val developerCredits: String
     val orgCreatedTitle: String
     val orgCreatedKeyLabel: String
+    val orgCreatedEnrollKeyLabel: String
     val provisionedEmployeesLabel: String
     val orgProvisionHint: String
     val continueBtn: String
@@ -266,6 +274,7 @@ interface AppStrings {
     val deleteAccountBtn: String
     val deleteAccountTitle: String
     val deleteAccountConfirm: (String) -> String
+    val deleteOrgAccountConfirm: (String) -> String
     val accountDeletedToast: String
     val signInCreateBtn: String
     val switchedAccountToast: (String) -> String
@@ -437,6 +446,12 @@ interface AppStrings {
     val manageMembersSub: String
     val addMemberBtn: String
     val announceBtn: String
+    val orgOwnerLoginKeyLabel: String
+    val memberEnrollKeyLabel: String
+    val regenerateEnrollKeyBtn: String
+    val enrolledOrgBadge: String
+    val provisionedOrgBadge: String
+    val keepPasswordHint: String
     val orgMembersTab: (Int) -> String
     val orgActivityTab: (Int) -> String
     val noOrgMembersYet: String
@@ -511,6 +526,7 @@ fun Lesson.localizedName(s: AppStrings): String = if (!s.isArabic) name else whe
     "MUX21" -> "مُجمّع بيانات 2-to-1 MUX"
     "DEMUX12" -> "موزّع بيانات 1-to-2 DEMUX"
     "DEC24" -> "مُفكك شفرة 2-to-4 Decoder"
+    "ENC42" -> "مُرمّز 4-to-2 Encoder"
     "COMP1" -> "مقارن بت واحد (Comparator)"
     "PARITY3" -> "مولّد بت التكافؤ الزوجي (3-bit Parity)"
     "SR" -> "قلاب SR ببوابات NOR"
@@ -521,6 +537,13 @@ fun Lesson.localizedName(s: AppStrings): String = if (!s.isArabic) name else whe
     "TFF" -> "قلاب T التبديلي (T Flip-Flop)"
     "LEDRES" -> "LED + مقاومة"
     "NPNSW" -> "مفتاح ترانزستور NPN"
+    "PNPSW" -> "مفتاح ترانزستور PNP علوي"
+    "NPNNOT" -> "عاكس ترانزستور NPN (NOT)"
+    "DIODELED" -> "حماية القطب بالثنائي (Diode + LED)"
+    "DIODEOR" -> "بوابة OR بالثنائيات (Diode OR)"
+    "DIODEAND" -> "بوابة AND بالثنائيات (Diode AND)"
+    "SERIES2" -> "مفاتيح على التوالي (AND)"
+    "PARALLEL2" -> "مفاتيح على التوازي (OR)"
     "POWAND" -> "دارة AND مغذاة"
     "POWANDSWP2" -> "دارة AND مع مفتاح 2p"
     else -> name
@@ -542,6 +565,7 @@ fun Lesson.localizedIdea(s: AppStrings): String = if (!s.isArabic) idea else whe
     "MUX21" -> "يختار الخرج Y بين I0 أو I1 بناءً على خط الاختيار S."
     "DEMUX12" -> "يوجه المدخل D إلى Y0 عند S=0 أو إلى Y1 عند S=1."
     "DEC24" -> "يفعل مخرجاً واحداً فقط (Y0..Y3) حسب القيمة الثنائية للمدخلين A1,A0."
+    "ENC42" -> "يحوّل 4 مدخلات (D3..D0) إلى خرج ثنائي من بتّين (Y1=D2+D3 و Y0=D1+D3)."
     "COMP1" -> "يقارن بين بتّين A و B ويعطي ثلاث نتائج: A>B و A=B و A<B."
     "PARITY3" -> "يحسب بت التكافؤ الزوجي P = A ⊕ B ⊕ C ليكون عدد الوحدات زوجياً."
     "SR" -> "بوابتا NOR داخل 7402 تحفظان بتّاً واحداً. انبض S للضبط و R لإعادة التصفير."
@@ -552,6 +576,13 @@ fun Lesson.localizedIdea(s: AppStrings): String = if (!s.isArabic) idea else whe
     "TFF" -> "يبدّل حالة الخرج Q مع كل نبضة ساعة عندما يكون T=1 عبر تغذية عكسية XOR + D."
     "LEDRES" -> "بطارية ومقاومة و LED في حلقة مغلقة؛ تحد المقاومة من شدة التيار."
     "NPNSW" -> "تيار قاعدة صغير يفعّل ترانزستور NPN فيضيء المصباح."
+    "PNPSW" -> "تحكّم بالجانب المرتفع عبر ترانزستور PNP: إغلاق المفتاح يسحب القاعدة للأسفل ويضيء LED."
+    "NPNNOT" -> "عاكس منطقي بالترانزستور: يضيء المصباح عندما يكون الدخل 0 وينطفئ عند تشبّع NPN بالدخل 1."
+    "DIODELED" -> "ثنائي مستقطب أمامياً (هبوط 0.7V) يحمي قطبية الدارة قبل مقاومة 330Ω والـ LED."
+    "DIODEOR" -> "بوابة OR بالثنائيات مع مقاومة سحب لأسفل 1kΩ: أي دخل مرتفع يضيء الـ LED."
+    "DIODEAND" -> "بوابة AND بالثنائيات: يسحب أي دخل منخفض عقدة الخرج لأسفل، ويضيء الـ LED فقط عند 1 معاً."
+    "SERIES2" -> "مفتاحان موصولان على التوالي مع البطارية: يضيء الـ LED فقط عند إغلاق المفتاحين معاً."
+    "PARALLEL2" -> "مفتاحان موصولان على التوازي: يضيء الـ LED عند إغلاق أيّ من المفتاحين."
     "POWAND" -> "في الوضع الكامل تحتاج الدارة إلى تغذية: Battery+ على الطرف 14 (VCC) و GND على الطرف 7."
     "POWANDSWP2" -> "في الوضع الكامل تستخدم الدارة مفاتيح ثنائية مع مقاومات سحب لأسفل 330Ω نحو GND."
     else -> idea

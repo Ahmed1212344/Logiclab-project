@@ -1,15 +1,42 @@
 *.iml
-.gradle
+.gradle/
+.kotlin/
+.build-outputs/
 /local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
 local.properties
+
+# Android Studio / JetBrains
+/.idea/
+*.hprof
+
+# Build outputs & binaries
+/build/
+*/build/
+/captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.log
+
+# Signing keys, keystores, and release credentials
+*.jks
+*.keystore
+!debug.keystore
+*.p12
+*.pem
+*.pk8
+*.mobileprovision
+key.properties
+signing.properties
+
+# Environment variables and API secrets
+.env
+.env.*
+!.env.example
+secrets.properties
+google-services.json
+firebase-applet-config.json
+

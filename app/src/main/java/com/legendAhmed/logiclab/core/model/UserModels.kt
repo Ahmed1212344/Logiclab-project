@@ -4,6 +4,11 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 enum class UserRole { USER, ORGANIZATION }
 
@@ -27,6 +32,7 @@ data class OrganizationProfile(
     val department: String,
     val contact: String,
     val licenseKey: String,
+    val enrollKey: String = "",
     val ownerUsername: String
 )
 
@@ -122,7 +128,22 @@ data class UserAccount(
     val customRoleTitle: String = "",
     val avatarIcon: String = "",
     val avatarPhotoPath: String? = null,
-    val permissions: UserPermissions = UserPermissions()
+    val permissions: UserPermissions = UserPermissions(),
+    val isOrgProvisioned: Boolean = false
+)
+
+@Immutable
+data class ProvisionedMemberInfo(
+    val username: String,
+    val customRoleTitle: String,
+    val tempPassword: String
+)
+
+@Immutable
+data class OrgCreationSummary(
+    val orgKey: String,
+    val enrollKey: String,
+    val members: List<ProvisionedMemberInfo>
 )
 
 sealed class LoginResult {
@@ -152,10 +173,26 @@ class Lesson(
     val category: LessonCategory = LessonCategory.COMBINATIONAL
 )
 
+private val secureRng = SecureRandom()
+private const val KEY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+private const val PASS_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#"
+private const val HASH_PREFIX = "pbkdf2_v1"
+private const val PBKDF2_ITERATIONS = 12_000
+private const val PBKDF2_KEY_BITS = 256
+
 fun formatShareKeyInput(input: String): String {
     val clean = input.uppercase().filter { it.isLetterOrDigit() }.take(8)
     return if (clean.length > 4) "${clean.substring(0, 4)}-${clean.substring(4)}" else clean
 }
+
+fun formatOrgKeyInput(input: String, groups: Int = 3): String {
+    val maxChars = (groups.coerceIn(1, 4)) * 4
+    val clean = input.uppercase().filter { it.isLetterOrDigit() }.take(maxChars)
+    return clean.chunked(4).joinToString("-")
+}
+
+fun normalizeKeyCode(input: String): String =
+    input.trim().uppercase().filter { it.isLetterOrDigit() }
 
 fun isValidEmail(email: String): Boolean {
     val t = email.trim()
@@ -166,15 +203,57 @@ fun isValidEmail(email: String): Boolean {
     return dot > 0 && dot < domain.length - 1 && !t.contains(' ')
 }
 
-fun generateOtpCode(): String = (100000..999999).random().toString()
+fun generateOtpCode(): String = (100000 + secureRng.nextInt(900000)).toString()
 
 fun generateOrgKey(): String {
-    val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    val raw = buildString { repeat(12) { append(alphabet.random()) } }
+    val raw = buildString(12) { repeat(12) { append(KEY_ALPHABET[secureRng.nextInt(KEY_ALPHABET.length)]) } }
     return "${raw.substring(0, 4)}-${raw.substring(4, 8)}-${raw.substring(8, 12)}"
 }
 
-fun generateTeamKey(): String {
-    val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    return buildString { repeat(4) { append(alphabet.random()) } }
+fun generateEnrollKey(): String {
+    val raw = buildString(8) { repeat(8) { append(KEY_ALPHABET[secureRng.nextInt(KEY_ALPHABET.length)]) } }
+    return "${raw.substring(0, 4)}-${raw.substring(4, 8)}"
+}
+
+fun generateTeamKey(): String =
+    buildString(4) { repeat(4) { append(KEY_ALPHABET[secureRng.nextInt(KEY_ALPHABET.length)]) } }
+
+fun generateTempPassword(length: Int = 10): String =
+    buildString(length) { repeat(length) { append(PASS_ALPHABET[secureRng.nextInt(PASS_ALPHABET.length)]) } }
+
+fun isHashedPassword(stored: String): Boolean = stored.startsWith("$HASH_PREFIX$")
+
+fun hashPassword(rawPassword: String): String {
+    if (isHashedPassword(rawPassword)) return rawPassword
+    val salt = ByteArray(16).also { secureRng.nextBytes(it) }
+    val digest = pbkdf2(rawPassword.toCharArray(), salt)
+    val encoder = Base64.getEncoder().withoutPadding()
+    val enc = encoder.encodeToString(salt)
+    val hashEnc = encoder.encodeToString(digest)
+    return "$HASH_PREFIX$$enc$$hashEnc"
+}
+
+fun verifyPassword(rawPassword: String, stored: String): Boolean {
+    if (stored.startsWith("$HASH_PREFIX$")) {
+        val parts = stored.split("$")
+        if (parts.size != 3) return false
+        val salt = runCatching { Base64.getDecoder().decode(parts[1]) }.getOrNull() ?: return false
+        val expected = runCatching { Base64.getDecoder().decode(parts[2]) }.getOrNull() ?: return false
+        val actual = pbkdf2(rawPassword.toCharArray(), salt)
+        return MessageDigest.isEqual(actual, expected)
+    }
+    // Legacy plaintext upgrade path for pre-hash accounts
+    return MessageDigest.isEqual(
+        rawPassword.toByteArray(Charsets.UTF_8),
+        stored.toByteArray(Charsets.UTF_8)
+    )
+}
+
+private fun pbkdf2(chars: CharArray, salt: ByteArray): ByteArray {
+    val spec = PBEKeySpec(chars, salt, PBKDF2_ITERATIONS, PBKDF2_KEY_BITS)
+    return try {
+        SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+    } finally {
+        spec.clearPassword()
+    }
 }

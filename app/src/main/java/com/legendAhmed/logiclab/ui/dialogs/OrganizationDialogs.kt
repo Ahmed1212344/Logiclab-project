@@ -30,8 +30,11 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -64,6 +67,7 @@ import com.legendAhmed.logiclab.core.model.NotificationType
 import com.legendAhmed.logiclab.core.model.UserAccount
 import com.legendAhmed.logiclab.core.model.UserPermissions
 import com.legendAhmed.logiclab.core.model.UserRole
+import com.legendAhmed.logiclab.core.model.generateTempPassword
 import com.legendAhmed.logiclab.data.Store
 import com.legendAhmed.logiclab.ui.components.Pill
 import com.legendAhmed.logiclab.ui.components.UserAvatar
@@ -185,15 +189,18 @@ fun OrganizationOwnerDialog(
     onClose: () -> Unit
 ) {
     val s = LocalAppStrings.current
-    val org = remember(ownerAccount.organizationId) { store.organizationById(ownerAccount.organizationId) }
+    var org by remember(ownerAccount.organizationId) {
+        mutableStateOf(store.organizationById(ownerAccount.organizationId))
+    }
+    var showOwnerKey by remember { mutableStateOf(false) }
     var members by remember {
         mutableStateOf(
-            if (org != null) store.organizationMembers(org.id)
-            else store.getUsers().filter { !it.username.equals(ownerAccount.username, ignoreCase = true) }
+            org?.let { store.organizationMembers(it.id) }
+                ?: store.getUsers().filter { !it.username.equals(ownerAccount.username, ignoreCase = true) }
         )
     }
     var activities by remember {
-        mutableStateOf(if (org != null) store.orgActivities(org.id) else emptyList())
+        mutableStateOf(org?.let { store.orgActivities(it.id) } ?: emptyList())
     }
     var panelTab by remember { mutableStateOf(0) } // 0 = Members, 1 = User Activity & Notifications
     var editingMember by remember { mutableStateOf<UserAccount?>(null) }
@@ -202,9 +209,11 @@ fun OrganizationOwnerDialog(
     val timeFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
 
     fun refreshMembers() {
-        members = if (org != null) store.organizationMembers(org.id)
-        else store.getUsers().filter { !it.username.equals(ownerAccount.username, ignoreCase = true) }
-        activities = if (org != null) store.orgActivities(org.id) else emptyList()
+        val freshOrg = store.organizationById(ownerAccount.organizationId)
+        org = freshOrg
+        members = freshOrg?.let { store.organizationMembers(it.id) }
+            ?: store.getUsers().filter { !it.username.equals(ownerAccount.username, ignoreCase = true) }
+        activities = freshOrg?.let { store.orgActivities(it.id) } ?: emptyList()
         onMembersUpdated()
     }
 
@@ -229,32 +238,71 @@ fun OrganizationOwnerDialog(
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (org != null) {
+                org?.let { currentOrg ->
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(controlShape)
                             .background(pal.bg)
                             .border(1.dp, pal.border, controlShape)
-                            .padding(10.dp)
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("${org.department} | ${org.contact}", color = pal.sub, fontSize = 11.sp)
-                        Spacer(Modifier.height(4.dp))
+                        Text("${currentOrg.department} | ${currentOrg.contact}", color = pal.sub, fontSize = 11.sp)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "${s.inviteKeyOnlyLabel}: ${org.licenseKey}",
-                                color = pal.primary,
-                                fontSize = 12.sp,
+                                text = "${s.orgOwnerLoginKeyLabel}: ${if (showOwnerKey) currentOrg.licenseKey else "••••-••••-••••"}",
+                                color = pal.ink,
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 fontFamily = TechMonoFont,
                                 modifier = Modifier.weight(1f)
                             )
                             IconButton(
-                                onClick = { onCopyKey(org.licenseKey) },
-                                modifier = Modifier.size(32.dp)
+                                onClick = { showOwnerKey = !showOwnerKey },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (showOwnerKey) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (showOwnerKey) s.hide else s.show,
+                                    tint = pal.sub,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = { onCopyKey(currentOrg.licenseKey) },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = s.copy, tint = pal.primary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${s.memberEnrollKeyLabel}: ${currentOrg.enrollKey}",
+                                color = pal.primary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = TechMonoFont,
+                                modifier = Modifier.weight(1f).testTag("org_panel_enroll_key")
+                            )
+                            IconButton(
+                                onClick = {
+                                    store.regenerateOrganizationEnrollKey(currentOrg.id)
+                                    refreshMembers()
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(Icons.Default.Refresh, contentDescription = s.regenerateEnrollKeyBtn, tint = pal.sub, modifier = Modifier.size(16.dp))
+                            }
+                            IconButton(
+                                onClick = { onCopyKey(currentOrg.enrollKey) },
+                                modifier = Modifier.size(30.dp)
                             ) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = s.copy, tint = pal.primary, modifier = Modifier.size(16.dp))
                             }
@@ -294,7 +342,7 @@ fun OrganizationOwnerDialog(
                 ) {
                     Pill(s.orgMembersTab(members.size), panelTab == 0, pal, Modifier.weight(1f)) { panelTab = 0 }
                     Pill(s.orgActivityTab(activities.size), panelTab == 1, pal, Modifier.weight(1f)) {
-                        activities = if (org != null) store.orgActivities(org.id) else emptyList()
+                        activities = org?.let { store.orgActivities(it.id) } ?: emptyList()
                         panelTab = 1
                     }
                 }
@@ -332,7 +380,15 @@ fun OrganizationOwnerDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(m.username, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(m.username, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                            Text(
+                                                text = if (m.isOrgProvisioned) s.provisionedOrgBadge else s.enrolledOrgBadge,
+                                                color = if (m.isOrgProvisioned) pal.primary else OnlineGreen,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
                                         Text(
                                             s.memberLineStats(m.customRoleTitle.ifBlank { s.roleUser }, m.age, enabledCount),
                                             color = pal.primary,
@@ -369,8 +425,8 @@ fun OrganizationOwnerDialog(
                             horizontalArrangement = Arrangement.End
                         ) {
                             TextButton(onClick = {
-                                if (org != null) {
-                                    store.clearOrgActivities(org.id)
+                                org?.let { currentOrg ->
+                                    store.clearOrgActivities(currentOrg.id)
                                     activities = emptyList()
                                 }
                             }) {
@@ -445,7 +501,8 @@ fun OrganizationOwnerDialog(
             title = s.editMemberTitle(member.username),
             initialUsername = member.username,
             initialEmail = member.email,
-            initialPassword = member.password,
+            initialPassword = "",
+            isEditing = true,
             initialAge = member.age,
             initialRoleTitle = member.customRoleTitle,
             initialPermissions = member.permissions,
@@ -475,11 +532,13 @@ fun OrganizationOwnerDialog(
         val suggested = remember { store.nextDefaultEmpUsername() }
         val num = suggested.removePrefix("Emp#")
         val slug = org?.name?.lowercase()?.filter { it.isLetterOrDigit() }?.ifBlank { "org" }?.take(10) ?: "org"
+        val initialGenPass = remember { generateTempPassword() }
         MemberEditorDialog(
             title = s.addOrgMemberTitle,
             initialUsername = suggested,
             initialEmail = "emp$num@$slug.org",
-            initialPassword = "emp${num}123",
+            initialPassword = initialGenPass,
+            isEditing = false,
             initialAge = 22,
             initialRoleTitle = "Member",
             initialPermissions = UserPermissions(),
@@ -499,7 +558,7 @@ fun OrganizationOwnerDialog(
                     store.pushNotification(
                         recipientUsername = newUser,
                         title = "Welcome to ${org?.name ?: "Organization"}",
-                        body = "Your account was created with role '${roleTitle.ifBlank { "Member" }}'. Org Key: ${org?.licenseKey ?: ""}",
+                        body = "Your account was created with role '${roleTitle.ifBlank { "Member" }}'. Enrollment Key: ${org?.enrollKey ?: ""}",
                         type = NotificationType.INVITE
                     )
                     addingNewMember = false
@@ -581,6 +640,7 @@ private fun MemberEditorDialog(
     initialUsername: String,
     initialEmail: String,
     initialPassword: String,
+    isEditing: Boolean = false,
     initialAge: Int,
     initialRoleTitle: String,
     initialPermissions: UserPermissions,
@@ -647,6 +707,9 @@ private fun MemberEditorDialog(
                         value = password,
                         onValueChange = { password = it; error = null },
                         label = { Text(s.passwordLabel) },
+                        supportingText = if (isEditing) {
+                            { Text(s.keepPasswordHint, color = pal.sub, fontSize = 11.sp) }
+                        } else null,
                         singleLine = true,
                         shape = fieldShape,
                         visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),

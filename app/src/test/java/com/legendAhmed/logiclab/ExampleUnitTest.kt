@@ -8,6 +8,14 @@ import com.legendAhmed.logiclab.core.model.LessonCategory
 import com.legendAhmed.logiclab.core.model.Mode
 import com.legendAhmed.logiclab.core.model.TeamMessage
 import com.legendAhmed.logiclab.core.model.UserPermissions
+import com.legendAhmed.logiclab.core.model.formatOrgKeyInput
+import com.legendAhmed.logiclab.core.model.generateEnrollKey
+import com.legendAhmed.logiclab.core.model.generateOrgKey
+import com.legendAhmed.logiclab.core.model.generateTempPassword
+import com.legendAhmed.logiclab.core.model.hashPassword
+import com.legendAhmed.logiclab.core.model.isHashedPassword
+import com.legendAhmed.logiclab.core.model.normalizeKeyCode
+import com.legendAhmed.logiclab.core.model.verifyPassword
 import com.legendAhmed.logiclab.core.simulation.Circuit
 import com.legendAhmed.logiclab.core.simulation.buildDemo
 import com.legendAhmed.logiclab.core.simulation.buildTruthTable
@@ -16,6 +24,7 @@ import com.legendAhmed.logiclab.data.isValidCircuitDocument
 import java.math.BigInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -74,11 +83,11 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun learnLessons_all27BuildNonEmptyWiredCircuitsAcrossCategories() {
-        assertEquals(27, lessons.size)
-        assertTrue(lessons.any { it.category == LessonCategory.COMBINATIONAL })
+    fun learnLessons_all35BuildNonEmptyWiredCircuitsAcrossCategories() {
+        assertEquals(35, lessons.size)
+        assertTrue(lessons.any { it.category == LessonCategory.COMBINATIONAL && it.key == "ENC42" })
         assertTrue(lessons.any { it.category == LessonCategory.SEQUENTIAL })
-        assertTrue(lessons.any { it.category == LessonCategory.ELECTRONICS })
+        assertEquals(11, lessons.count { it.category == LessonCategory.ELECTRONICS })
         lessons.forEach { lesson ->
             val c = Circuit()
             buildDemo(c, lesson.key)
@@ -86,6 +95,95 @@ class ExampleUnitTest {
             assertTrue("Expected nodes for ${lesson.key}", c.nodes.isNotEmpty())
             assertTrue("Expected wires for ${lesson.key}", c.wires.isNotEmpty())
         }
+    }
+
+    @Test
+    fun encoder4To2_andElectronicsTemplates_simulateExpectedStates() {
+        // ENC42: Y1 = D2 + D3, Y0 = D1 + D3
+        val enc = Circuit().apply { buildDemo(this, "ENC42") }
+        val d0 = enc.nodes.first { it.label == "D0" }
+        val d1 = enc.nodes.first { it.label == "D1" }
+        val d2 = enc.nodes.first { it.label == "D2" }
+        val d3 = enc.nodes.first { it.label == "D3" }
+        val y1 = enc.nodes.first { it.label == "Y1" }
+        val y0 = enc.nodes.first { it.label == "Y0" }
+
+        fun assertEnc(i0: Boolean, i1: Boolean, i2: Boolean, i3: Boolean, exp1: Boolean, exp0: Boolean) {
+            d0.on = i0; d1.on = i1; d2.on = i2; d3.on = i3
+            enc.settle()
+            assertEquals(exp1, y1.lit)
+            assertEquals(exp0, y0.lit)
+        }
+        assertEnc(true, false, false, false, false, false)
+        assertEnc(false, true, false, false, false, true)
+        assertEnc(false, false, true, false, true, false)
+        assertEnc(false, false, false, true, true, true)
+
+        // DIODELED: lights without burning
+        val diodeLed = Circuit().apply { buildDemo(this, "DIODELED") }
+        val led1 = diodeLed.nodes.first { it.kind == Kind.LAMP }
+        assertTrue(led1.lit)
+        assertFalse(led1.burnt)
+
+        // SERIES2: AND behavior on SPST switches
+        val series = Circuit().apply { buildDemo(this, "SERIES2") }
+        val sA = series.nodes.first { it.label == "A" }
+        val sB = series.nodes.first { it.label == "B" }
+        val sLed = series.nodes.first { it.kind == Kind.LAMP }
+        assertTrue(sLed.lit)
+        assertFalse(sLed.burnt)
+        sB.on = false; series.settle()
+        assertFalse(sLed.lit)
+
+        // PARALLEL2: OR behavior on SPST switches
+        val parallel = Circuit().apply { buildDemo(this, "PARALLEL2") }
+        val pA = parallel.nodes.first { it.label == "A" }
+        val pB = parallel.nodes.first { it.label == "B" }
+        val pLed = parallel.nodes.first { it.kind == Kind.LAMP }
+        assertTrue(pLed.lit)
+        pA.on = false; parallel.settle()
+        assertFalse(pLed.lit)
+        pB.on = true; parallel.settle()
+        assertTrue(pLed.lit)
+        assertFalse(pLed.burnt)
+
+        // DIODEOR
+        val diodeOr = Circuit().apply { buildDemo(this, "DIODEOR") }
+        val orA = diodeOr.nodes.first { it.label == "A" }
+        val orB = diodeOr.nodes.first { it.label == "B" }
+        val orY = diodeOr.nodes.first { it.kind == Kind.LAMP }
+        assertTrue(orY.lit)
+        assertFalse(orY.burnt)
+        orA.on = false; orB.on = false; diodeOr.settle()
+        assertFalse(orY.lit)
+
+        // DIODEAND
+        val diodeAnd = Circuit().apply { buildDemo(this, "DIODEAND") }
+        val andA = diodeAnd.nodes.first { it.label == "A" }
+        val andB = diodeAnd.nodes.first { it.label == "B" }
+        val andY = diodeAnd.nodes.first { it.kind == Kind.LAMP }
+        assertTrue(andY.lit)
+        assertFalse(andY.burnt)
+        andA.on = false; diodeAnd.settle()
+        assertFalse(andY.lit)
+
+        // PNPSW
+        val pnpSw = Circuit().apply { buildDemo(this, "PNPSW") }
+        val pnpBtn = pnpSw.nodes.first { it.kind == Kind.SPST }
+        val pnpLed = pnpSw.nodes.first { it.kind == Kind.LAMP }
+        assertTrue(pnpLed.lit)
+        assertFalse(pnpLed.burnt)
+        pnpBtn.on = false; pnpSw.settle()
+        assertFalse(pnpLed.lit)
+
+        // NPNNOT
+        val npnNot = Circuit().apply { buildDemo(this, "NPNNOT") }
+        val notIn = npnNot.nodes.first { it.label == "IN" }
+        val notY = npnNot.nodes.first { it.kind == Kind.LAMP }
+        assertTrue(notY.lit) // IN=0 -> Y=1
+        assertFalse(notY.burnt)
+        notIn.on = true; npnNot.settle()
+        assertFalse(notY.lit) // IN=1 -> Y=0
     }
 
     @Test
@@ -175,5 +273,32 @@ class ExampleUnitTest {
         assertEquals(src.nodes.size, reloaded.nodes.size)
         assertEquals(src.wires.size, reloaded.wires.size)
         assertNull(reloaded.byId(999))
+    }
+
+    @Test
+    fun securityHelpers_hashVerifyFormatAndGenerateSafely() {
+        val hashed = hashPassword("S3cur3#Pass!")
+        assertTrue(isHashedPassword(hashed))
+        assertNotEquals("S3cur3#Pass!", hashed)
+        assertTrue(verifyPassword("S3cur3#Pass!", hashed))
+        assertFalse(verifyPassword("wrong", hashed))
+        // Legacy plaintext path compatibility for upgrades
+        assertTrue(verifyPassword("legacy123", "legacy123"))
+        assertFalse(verifyPassword("legacy124", "legacy123"))
+
+        assertEquals("ABCD-EF12-3456", formatOrgKeyInput("abcdef123456", groups = 3))
+        assertEquals("ABCD-EF12", formatOrgKeyInput("ab-cd ef 12!", groups = 2))
+        assertEquals("ABCDEF12", normalizeKeyCode(" abcd-ef12 "))
+
+        val orgKey = generateOrgKey()
+        assertEquals(14, orgKey.length)
+        assertEquals(2, orgKey.count { it == '-' })
+
+        val enrollKey = generateEnrollKey()
+        assertEquals(9, enrollKey.length)
+        assertEquals(1, enrollKey.count { it == '-' })
+
+        val tempPwd = generateTempPassword()
+        assertEquals(10, tempPwd.length)
     }
 }

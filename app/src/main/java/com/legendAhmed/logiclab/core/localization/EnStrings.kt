@@ -78,7 +78,14 @@ object EnStrings : AppStrings {
     override val orgNameLabel = "Organization Name"
     override val orgDepartmentLabel = "Department / Field"
     override val orgContactLabel = "Contact / Location"
-    override val orgKeyTestLabel = "Organization Key (Test)"
+    override val orgKeyTestLabel = "Organization Login Key"
+    override val orgKeyLoginLabel = "Organization Key (Required)"
+    override val orgKeyLoginHint = "Enter the 12-char key given during registration (XXXX-XXXX-XXXX)"
+    override val orgKeyRequiredError = "Please enter the Organization Key given during registration."
+    override val enrollKeyGenLabel = "User Enrollment Key"
+    override val enrollToOrgOption = "Enroll to Organization"
+    override val enrollToOrgDesc = "Join an existing organization using its enrollment key"
+    override val enrollKeyLabel = "Enrollment Key (XXXX-XXXX)"
     override val newKeyBtn = "New Key"
     override val accountCountLabel = "Number of Accounts (1-20)"
     override val assignRolesHeader: (Int) -> String = { n -> "Assign Roles for Default Emp# Accounts ($n)" }
@@ -97,9 +104,10 @@ object EnStrings : AppStrings {
     override val newHereCreateAccount = "New here? Create an account"
     override val developerCredits = "Developer Credits"
     override val orgCreatedTitle = "Organization Created"
-    override val orgCreatedKeyLabel = "Your 12-character Organization Key:"
+    override val orgCreatedKeyLabel = "Organization Login Key (required at sign-in):"
+    override val orgCreatedEnrollKeyLabel = "User Enrollment Key (share to enroll users):"
     override val provisionedEmployeesLabel = "Provisioned Employee Accounts:"
-    override val orgProvisionHint = "You can edit all usernames, passwords, ages & permissions anytime in Settings."
+    override val orgProvisionHint = "Save both keys! You can edit members & permissions anytime in Settings."
     override val continueBtn = "Continue"
 
     override val tabProjects = "Projects"
@@ -237,6 +245,7 @@ object EnStrings : AppStrings {
     override val deleteAccountBtn = "Delete Account"
     override val deleteAccountTitle = "Delete Account?"
     override val deleteAccountConfirm: (String) -> String = { u -> "Permanently delete '$u' and all saved circuits for this account on this device? This action cannot be undone." }
+    override val deleteOrgAccountConfirm: (String) -> String = { u -> "Permanently delete organization '$u'? All accounts created with this organization will be deleted, and any enrolled user accounts will be revoked (not deleted)." }
     override val accountDeletedToast = "Account deleted"
     override val signInCreateBtn = "Sign In / Create Account"
     override val switchedAccountToast: (String) -> String = { u -> "Switched to $u" }
@@ -403,6 +412,12 @@ object EnStrings : AppStrings {
     override val manageMembersSub = "Manage member accounts & permissions"
     override val addMemberBtn = "Add Member"
     override val announceBtn = "Announce"
+    override val orgOwnerLoginKeyLabel = "Owner Login Key"
+    override val memberEnrollKeyLabel = "Enrollment Key"
+    override val regenerateEnrollKeyBtn = "Rotate"
+    override val enrolledOrgBadge = "Enrolled"
+    override val provisionedOrgBadge = "Org Account"
+    override val keepPasswordHint = "Leave blank to keep current password"
     override val orgMembersTab: (Int) -> String = { c -> "Members ($c)" }
     override val orgActivityTab: (Int) -> String = { c -> "Activity ($c)" }
     override val noOrgMembersYet = "No employee accounts yet. Tap 'Add Member' to create one."

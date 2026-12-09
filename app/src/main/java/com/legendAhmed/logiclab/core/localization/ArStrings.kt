@@ -78,7 +78,14 @@ object ArStrings : AppStrings {
     override val orgNameLabel = "اسم المؤسسة"
     override val orgDepartmentLabel = "القسم / التخصص"
     override val orgContactLabel = "جهة الاتصال / الموقع"
-    override val orgKeyTestLabel = "مفتاح المؤسسة (تجريبي)"
+    override val orgKeyTestLabel = "مفتاح دخول المؤسسة"
+    override val orgKeyLoginLabel = "مفتاح المؤسسة (مطلوب)"
+    override val orgKeyLoginHint = "أدخل المفتاح المكون من 12 رمزاً المُعطى عند التسجيل (XXXX-XXXX-XXXX)"
+    override val orgKeyRequiredError = "يرجى إدخال مفتاح المؤسسة المُعطى عند التسجيل."
+    override val enrollKeyGenLabel = "مفتاح انضمام المستخدمين"
+    override val enrollToOrgOption = "الانضمام إلى مؤسسة"
+    override val enrollToOrgDesc = "اربط حسابك بمؤسسة قائمة باستخدام مفتاح الانضمام"
+    override val enrollKeyLabel = "مفتاح الانضمام (XXXX-XXXX)"
     override val newKeyBtn = "مفتاح جديد"
     override val accountCountLabel = "عدد الحسابات (1-20)"
     override val assignRolesHeader: (Int) -> String = { n -> "تعيين الأدوار لحسابات Emp# الافتراضية ($n)" }
@@ -97,9 +104,10 @@ object ArStrings : AppStrings {
     override val newHereCreateAccount = "جديد هنا؟ إنشاء حساب"
     override val developerCredits = "حقوق المطورين"
     override val orgCreatedTitle = "تم إنشاء المؤسسة"
-    override val orgCreatedKeyLabel = "مفتاح المؤسسة (12 رمزاً):"
+    override val orgCreatedKeyLabel = "مفتاح دخول المؤسسة (مطلوب عند تسجيل الدخول):"
+    override val orgCreatedEnrollKeyLabel = "مفتاح انضمام المستخدمين (شاركه لربط المستخدمين):"
     override val provisionedEmployeesLabel = "حسابات الموظفين المُنشأة:"
-    override val orgProvisionHint = "يمكنك تعديل أسماء المستخدمين وكلمات المرور والأعمار والصلاحيات في أي وقت من الإعدادات."
+    override val orgProvisionHint = "احفظ كلا المفتاحين! يمكنك تعديل الأعضاء والصلاحيات في أي وقت من الإعدادات."
     override val continueBtn = "متابعة"
 
     override val tabProjects = "المشاريع"
@@ -237,6 +245,7 @@ object ArStrings : AppStrings {
     override val deleteAccountBtn = "حذف الحساب"
     override val deleteAccountTitle = "حذف الحساب؟"
     override val deleteAccountConfirm: (String) -> String = { u -> "هل تريد حذف الحساب '$u' وجميع الدوائر المحفوظة له نهائياً من هذا الجهاز؟ لا يمكن التراجع عن هذا الإجراء." }
+    override val deleteOrgAccountConfirm: (String) -> String = { u -> "هل تريد حذف المؤسسة '$u' نهائياً؟ سيتم حذف جميع الحسابات المُنشأة مع المؤسسة، وإلغاء ارتباط حسابات المستخدمين المنضمين (دون حذف حساباتهم)." }
     override val accountDeletedToast = "تم حذف الحساب"
     override val signInCreateBtn = "تسجيل الدخول / إنشاء حساب"
     override val switchedAccountToast: (String) -> String = { u -> "تم التبديل إلى $u" }
@@ -403,6 +412,12 @@ object ArStrings : AppStrings {
     override val manageMembersSub = "إدارة حسابات الأعضاء والصلاحيات"
     override val addMemberBtn = "إضافة عضو"
     override val announceBtn = "إعلان"
+    override val orgOwnerLoginKeyLabel = "مفتاح دخول المالك"
+    override val memberEnrollKeyLabel = "مفتاح الانضمام"
+    override val regenerateEnrollKeyBtn = "تدوير"
+    override val enrolledOrgBadge = "منضم"
+    override val provisionedOrgBadge = "حساب مؤسسة"
+    override val keepPasswordHint = "اتركه فارغاً للاحتفاظ بكلمة المرور الحالية"
     override val orgMembersTab: (Int) -> String = { c -> "الأعضاء ($c)" }
     override val orgActivityTab: (Int) -> String = { c -> "النشاط ($c)" }
     override val noOrgMembersYet = "لا توجد حسابات موظفين بعد. اضغط 'إضافة عضو' للإنشاء."

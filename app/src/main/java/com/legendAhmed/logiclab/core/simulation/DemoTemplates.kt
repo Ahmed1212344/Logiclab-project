@@ -144,6 +144,14 @@ val lessons = listOf(
         mode = Mode.NORMAL,
         category = LessonCategory.COMBINATIONAL
     ),
+    Lesson(
+        name = "4-to-2 Encoder",
+        idea = "Converts 4 active-HIGH inputs (D3..D0) into a 2-bit binary code: Y1 = D2 + D3, Y0 = D1 + D3.",
+        table = "D3 D2 D1 D0 | Y1 Y0\n0  0  0  1  | 0  0\n0  0  1  0  | 0  1\n0  1  0  0  | 1  0\n1  0  0  0  | 1  1",
+        key = "ENC42",
+        mode = Mode.NORMAL,
+        category = LessonCategory.COMBINATIONAL
+    ),
 
     // --- Sequential Logic ---
     Lesson(
@@ -225,6 +233,62 @@ val lessons = listOf(
         idea = "In Full-mode an IC using 2-pin switches with 330Ω pull-down resistors to GND.",
         table = "5V -> SPST -> IC In\nIC In -> 330Ω -> GND\nVCC (14) = 5V, GND (7) = GND",
         key = "POWANDSWP2",
+        mode = Mode.FULL,
+        category = LessonCategory.ELECTRONICS
+    ),
+    Lesson(
+        name = "Diode Polarity & Protection",
+        idea = "A forward-biased diode (0.7V drop) protects LED polarity before a 330Ω current-limiting resistor.",
+        table = "5V -> D1 (A->K) -> 330Ω -> LED -> GND\nReverse diode blocks current",
+        key = "DIODELED",
+        mode = Mode.FULL,
+        category = LessonCategory.ELECTRONICS
+    ),
+    Lesson(
+        name = "Series Switches (AND)",
+        idea = "Two SPST switches wired in series with 5V, a 330Ω resistor, and an LED. Both switches must close.",
+        table = "A B | LED\n0 0 | OFF\n0 1 | OFF\n1 0 | OFF\n1 1 | ON",
+        key = "SERIES2",
+        mode = Mode.FULL,
+        category = LessonCategory.ELECTRONICS
+    ),
+    Lesson(
+        name = "Parallel Switches (OR)",
+        idea = "Two SPST switches wired in parallel feeding a 330Ω resistor and LED. Either switch lights the LED.",
+        table = "A B | LED\n0 0 | OFF\n0 1 | ON\n1 0 | ON\n1 1 | ON",
+        key = "PARALLEL2",
+        mode = Mode.FULL,
+        category = LessonCategory.ELECTRONICS
+    ),
+    Lesson(
+        name = "Diode OR Logic Gate",
+        idea = "Diode-Resistor Logic OR gate: either HIGH input forward-biases its diode and drives the LED through 330Ω.",
+        table = "A B | Y (LED)\n0 0 | 0 (OFF)\n0 1 | 1 (ON)\n1 0 | 1 (ON)\n1 1 | 1 (ON)",
+        key = "DIODEOR",
+        mode = Mode.FULL,
+        category = LessonCategory.ELECTRONICS
+    ),
+    Lesson(
+        name = "Diode AND Logic Gate",
+        idea = "Diode-Resistor Logic AND gate: a LOW input pulls node Y down through its diode; only A=B=1 lights the LED.",
+        table = "A B | Y (LED)\n0 0 | 0 (OFF)\n0 1 | 0 (OFF)\n1 0 | 0 (OFF)\n1 1 | 1 (ON)",
+        key = "DIODEAND",
+        mode = Mode.FULL,
+        category = LessonCategory.ELECTRONICS
+    ),
+    Lesson(
+        name = "PNP High-Side Switch",
+        idea = "A PNP transistor switches the 5V high side: closing the SPST base switch pulls Base low and lights the LED.",
+        table = "5V -> E, C -> 330Ω -> LED -> GND\nB -> 1kΩ -> SPST -> GND",
+        key = "PNPSW",
+        mode = Mode.FULL,
+        category = LessonCategory.ELECTRONICS
+    ),
+    Lesson(
+        name = "NPN Transistor Inverter (NOT)",
+        idea = "RTL inverter using NPN: IN=0 leaves the LED lit via 330Ω pull-up; IN=1 saturates the transistor and turns LED off.",
+        table = "IN | LED\n0  | ON\n1  | OFF",
+        key = "NPNNOT",
         mode = Mode.FULL,
         category = LessonCategory.ELECTRONICS
     )
@@ -387,6 +451,23 @@ fun buildDemo(c: Circuit, key: String) {
             c.wire(a, 0, xr, 1); c.wire(b, 0, xr, 2)
             c.wire(xr, 3, xr, 4); c.wire(cc, 0, xr, 5)
             c.wire(xr, 6, p, 0)
+        }
+
+        "ENC42" -> {
+            val d0 = c.add(Kind.SWITCH, 10f, 0f, "D0").apply { on = true }
+            val d1 = c.add(Kind.SWITCH, 10f, 75f, "D1")
+            val d2 = c.add(Kind.SWITCH, 10f, 150f, "D2")
+            val d3 = c.add(Kind.SWITCH, 10f, 225f, "D3")
+            val orr = c.add(Kind.OR, 160f, 65f)
+            val y1 = c.add(Kind.LAMP, 330f, 70f, "Y1")
+            val y0 = c.add(Kind.LAMP, 330f, 175f, "Y0")
+            // Y1 = D2 OR D3 (gate 1: pins 1,2 -> 3), Y0 = D1 OR D3 (gate 2: pins 4,5 -> 6)
+            // D0 represents 00 when asserted alone
+            d0.let { }
+            c.wire(d2, 0, orr, 1); c.wire(d3, 0, orr, 2)
+            c.wire(d1, 0, orr, 4); c.wire(d3, 0, orr, 5)
+            c.wire(orr, 3, y1, 0)
+            c.wire(orr, 6, y0, 0)
         }
 
         "SR" -> {
@@ -562,6 +643,127 @@ fun buildDemo(c: Circuit, key: String) {
             c.wire(ic, 3, rl, 0)
             c.wire(rl, 1, led, 0)
             c.wire(led, 1, gnd, 0)
+        }
+
+        "DIODELED" -> {
+            val bat = c.add(Kind.BATTERY, 10f, 70f, "5V")
+            val d1 = c.add(Kind.DIODE, 105f, 55f, "D1")
+            val r = c.add(Kind.RESISTOR, 205f, 58f, "R"); r.value = 330f
+            val led = c.add(Kind.LAMP, 325f, 46f, "LED")
+            val gnd = c.add(Kind.GND, 175f, 165f)
+            c.wire(bat, 0, d1, 0)
+            c.wire(d1, 1, r, 0)
+            c.wire(r, 1, led, 0)
+            c.wire(led, 1, gnd, 0)
+            c.wire(bat, 1, gnd, 0)
+        }
+
+        "SERIES2" -> {
+            val bat = c.add(Kind.BATTERY, 10f, 70f, "5V")
+            val a = c.add(Kind.SPST, 100f, 52f, "A").apply { on = true }
+            val b = c.add(Kind.SPST, 200f, 52f, "B").apply { on = true }
+            val r = c.add(Kind.RESISTOR, 300f, 55f, "R"); r.value = 330f
+            val led = c.add(Kind.LAMP, 415f, 43f, "LED")
+            val gnd = c.add(Kind.GND, 210f, 170f)
+            c.wire(bat, 0, a, 0)
+            c.wire(a, 1, b, 0)
+            c.wire(b, 1, r, 0)
+            c.wire(r, 1, led, 0)
+            c.wire(led, 1, gnd, 0)
+            c.wire(bat, 1, gnd, 0)
+        }
+
+        "PARALLEL2" -> {
+            val bat = c.add(Kind.BATTERY, 10f, 95f, "5V")
+            val a = c.add(Kind.SPST, 115f, 30f, "A").apply { on = true }
+            val b = c.add(Kind.SPST, 115f, 130f, "B")
+            val r = c.add(Kind.RESISTOR, 235f, 80f, "R"); r.value = 330f
+            val led = c.add(Kind.LAMP, 355f, 68f, "LED")
+            val gnd = c.add(Kind.GND, 185f, 225f)
+            c.wire(bat, 0, a, 0)
+            c.wire(bat, 0, b, 0)
+            c.wire(a, 1, r, 0)
+            c.wire(b, 1, r, 0)
+            c.wire(r, 1, led, 0)
+            c.wire(led, 1, gnd, 0)
+            c.wire(bat, 1, gnd, 0)
+        }
+
+        "DIODEOR" -> {
+            val a = c.add(Kind.SWITCH, 10f, 25f, "A").apply { on = true }
+            val b = c.add(Kind.SWITCH, 10f, 145f, "B")
+            val d1 = c.add(Kind.DIODE, 125f, 25f, "D1")
+            val d2 = c.add(Kind.DIODE, 125f, 145f, "D2")
+            val rpd = c.add(Kind.RESISTOR, 235f, 155f, "Rpd"); rpd.value = 1000f
+            val r = c.add(Kind.RESISTOR, 245f, 75f, "R"); r.value = 330f
+            val led = c.add(Kind.LAMP, 365f, 63f, "Y")
+            val gnd = c.add(Kind.GND, 305f, 235f)
+            c.wire(a, 0, d1, 0)
+            c.wire(b, 0, d2, 0)
+            c.wire(d1, 1, r, 0)
+            c.wire(d2, 1, r, 0)
+            c.wire(d1, 1, rpd, 0)
+            c.wire(rpd, 1, gnd, 0)
+            c.wire(r, 1, led, 0)
+            c.wire(led, 1, gnd, 0)
+        }
+
+        "DIODEAND" -> {
+            val bat = c.add(Kind.BATTERY, 10f, 10f, "5V")
+            val rpu = c.add(Kind.RESISTOR, 115f, 25f, "Rpu"); rpu.value = 330f
+            val a = c.add(Kind.SWITCH, 10f, 130f, "A").apply { on = true }
+            val b = c.add(Kind.SWITCH, 10f, 225f, "B").apply { on = true }
+            val d1 = c.add(Kind.DIODE, 140f, 130f, "D1")
+            val d2 = c.add(Kind.DIODE, 140f, 225f, "D2")
+            val led = c.add(Kind.LAMP, 315f, 45f, "Y")
+            val gnd = c.add(Kind.GND, 220f, 290f)
+            c.wire(bat, 0, rpu, 0)
+            c.wire(rpu, 1, led, 0)
+            c.wire(rpu, 1, d1, 0)
+            c.wire(rpu, 1, d2, 0)
+            c.wire(d1, 1, a, 0)
+            c.wire(d2, 1, b, 0)
+            c.wire(led, 1, gnd, 0)
+            c.wire(bat, 1, gnd, 0)
+        }
+
+        "PNPSW" -> {
+            val bat = c.add(Kind.BATTERY, 10f, 35f, "5V")
+            val pnp = c.add(Kind.PNP, 145f, 65f, "PNP")
+            val rpu = c.add(Kind.RESISTOR, 75f, 155f, "Rpu"); rpu.value = 10000f
+            val rb = c.add(Kind.RESISTOR, 145f, 185f, "Rb"); rb.value = 1000f
+            val sw = c.add(Kind.SPST, 245f, 183f, "SW").apply { on = true }
+            val rl = c.add(Kind.RESISTOR, 265f, 65f, "R"); rl.value = 330f
+            val led = c.add(Kind.LAMP, 385f, 53f, "LED")
+            val gnd = c.add(Kind.GND, 260f, 265f)
+            c.wire(bat, 0, pnp, 2)
+            c.wire(bat, 0, rpu, 0)
+            c.wire(rpu, 1, pnp, 0)
+            c.wire(pnp, 0, rb, 0)
+            c.wire(rb, 1, sw, 0)
+            c.wire(sw, 1, gnd, 0)
+            c.wire(pnp, 1, rl, 0)
+            c.wire(rl, 1, led, 0)
+            c.wire(led, 1, gnd, 0)
+            c.wire(bat, 1, gnd, 0)
+        }
+
+        "NPNNOT" -> {
+            val bat = c.add(Kind.BATTERY, 10f, 190f, "5V")
+            val rc = c.add(Kind.RESISTOR, 135f, 25f, "Rc"); rc.value = 330f
+            val sw = c.add(Kind.SWITCH, 10f, 95f, "IN")
+            val rb = c.add(Kind.RESISTOR, 105f, 105f, "Rb"); rb.value = 470f
+            val npn = c.add(Kind.NPN, 225f, 90f, "NPN")
+            val led = c.add(Kind.LAMP, 355f, 45f, "Y")
+            val gnd = c.add(Kind.GND, 195f, 255f)
+            c.wire(bat, 0, rc, 0)
+            c.wire(rc, 1, npn, 1)
+            c.wire(rc, 1, led, 0)
+            c.wire(sw, 0, rb, 0)
+            c.wire(rb, 1, npn, 0)
+            c.wire(npn, 2, gnd, 0)
+            c.wire(led, 1, gnd, 0)
+            c.wire(bat, 1, gnd, 0)
         }
 
         else -> {

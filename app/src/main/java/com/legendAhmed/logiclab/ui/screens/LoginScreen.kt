@@ -80,9 +80,12 @@ import com.legendAhmed.logiclab.R
 import com.legendAhmed.logiclab.core.localization.AppLanguage
 import com.legendAhmed.logiclab.core.localization.LocalAppStrings
 import com.legendAhmed.logiclab.core.model.LoginResult
+import com.legendAhmed.logiclab.core.model.OrgCreationSummary
 import com.legendAhmed.logiclab.core.model.StorageMode
 import com.legendAhmed.logiclab.core.model.UserAccount
 import com.legendAhmed.logiclab.core.model.UserRole
+import com.legendAhmed.logiclab.core.model.formatOrgKeyInput
+import com.legendAhmed.logiclab.core.model.generateEnrollKey
 import com.legendAhmed.logiclab.core.model.generateOrgKey
 import com.legendAhmed.logiclab.core.model.generateOtpCode
 import com.legendAhmed.logiclab.core.model.isValidEmail
@@ -138,6 +141,11 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var showPass by remember { mutableStateOf(false) }
     var selectedRole by remember { mutableStateOf(UserRole.USER) }
+    var loginOrgKey by remember { mutableStateOf("") }
+
+    // Standard User optional Organization Enrollment
+    var enrollToOrg by remember { mutableStateOf(false) }
+    var enrollKey by remember { mutableStateOf("") }
 
     // Email OTP verification state
     var sentOtp by remember { mutableStateOf<String?>(null) }
@@ -151,7 +159,8 @@ fun LoginScreen(
     var accountCountText by remember { mutableStateOf("2") }
     val memberRoles = remember { mutableStateListOf("Engineer", "Tester") }
     var generatedOrgKey by remember { mutableStateOf(generateOrgKey()) }
-    var orgProvisionSummary by remember { mutableStateOf<Pair<String, List<UserAccount>>?>(null) }
+    var generatedEnrollKey by remember { mutableStateOf(generateEnrollKey()) }
+    var orgProvisionSummary by remember { mutableStateOf<OrgCreationSummary?>(null) }
 
     var agreedToTerms by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -484,6 +493,86 @@ fun LoginScreen(
                 modifier = Modifier.fillMaxWidth().testTag("password_input")
             )
 
+            // Required Organization Key field when signing in as Organization
+            if (!isRegister && selectedRole == UserRole.ORGANIZATION) {
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = loginOrgKey,
+                    onValueChange = { loginOrgKey = formatOrgKeyInput(it, 3); error = null },
+                    label = { Text(s.orgKeyLoginLabel) },
+                    placeholder = { Text("XXXX-XXXX-XXXX", fontFamily = TechMonoFont) },
+                    supportingText = { Text(s.orgKeyLoginHint, color = pal.sub, fontSize = 11.sp) },
+                    leadingIcon = { Icon(Icons.Default.Key, contentDescription = null, tint = pal.primary) },
+                    singleLine = true,
+                    shape = fieldShape,
+                    modifier = Modifier.fillMaxWidth().testTag("login_org_key_input")
+                )
+            }
+
+            // Optional "Enroll to Organization" option during Standard User Registration
+            if (isRegister && selectedRole == UserRole.USER) {
+                Spacer(Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(fieldShape)
+                        .background(pal.bg)
+                        .border(1.dp, if (enrollToOrg) pal.primary else pal.border, fieldShape)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(fieldShape)
+                            .clickable {
+                                enrollToOrg = !enrollToOrg
+                                error = null
+                            }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = enrollToOrg,
+                            onCheckedChange = {
+                                enrollToOrg = it
+                                error = null
+                            },
+                            colors = CheckboxDefaults.colors(checkedColor = pal.primary, uncheckedColor = pal.sub),
+                            modifier = Modifier.testTag("enroll_to_org_checkbox")
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                s.enrollToOrgOption,
+                                color = if (enrollToOrg) pal.primary else pal.ink,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                s.enrollToOrgDesc,
+                                color = pal.sub,
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = enrollToOrg) {
+                        OutlinedTextField(
+                            value = enrollKey,
+                            onValueChange = { enrollKey = formatOrgKeyInput(it, 2); error = null },
+                            label = { Text(s.enrollKeyLabel) },
+                            placeholder = { Text("XXXX-XXXX", fontFamily = TechMonoFont) },
+                            leadingIcon = { Icon(Icons.Default.Key, contentDescription = null, tint = pal.primary) },
+                            singleLine = true,
+                            shape = fieldShape,
+                            modifier = Modifier.fillMaxWidth().testTag("register_enroll_key_input")
+                        )
+                    }
+                }
+            }
+
             // Organization Registration fields (Select Plan & Age removed for standard User registration)
             if (isRegister && selectedRole == UserRole.ORGANIZATION) {
                 Spacer(Modifier.height(16.dp))
@@ -527,6 +616,7 @@ fun LoginScreen(
                         modifier = Modifier.fillMaxWidth().testTag("org_contact_input")
                     )
 
+                    // Organization Login Key (required at sign-in as Organization)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -564,6 +654,50 @@ fun LoginScreen(
                             IconButton(onClick = {
                                 clipboard.setText(AnnotatedString(generatedOrgKey))
                                 Toast.makeText(ctx, "${s.copied} $generatedOrgKey", Toast.LENGTH_SHORT).show()
+                            }) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = s.copy, tint = pal.primary, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+
+                    // User Enrollment Key (given to user accounts to enroll in this Organization)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(fieldShape)
+                            .background(pal.card)
+                            .border(1.dp, pal.border, fieldShape)
+                            .padding(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Key, contentDescription = null, tint = pal.primary, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(s.enrollKeyGenLabel, color = pal.sub, fontSize = 11.sp)
+                            }
+                            TextButton(onClick = { generatedEnrollKey = generateEnrollKey() }) {
+                                Text(s.newKeyBtn, color = pal.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = generatedEnrollKey,
+                                color = pal.ink,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = TechMonoFont,
+                                modifier = Modifier.weight(1f).testTag("org_enroll_key_text")
+                            )
+                            IconButton(onClick = {
+                                clipboard.setText(AnnotatedString(generatedEnrollKey))
+                                Toast.makeText(ctx, "${s.copied} $generatedEnrollKey", Toast.LENGTH_SHORT).show()
                             }) {
                                 Icon(Icons.Default.ContentCopy, contentDescription = s.copy, tint = pal.primary, modifier = Modifier.size(18.dp))
                             }
@@ -656,7 +790,14 @@ fun LoginScreen(
                             return@Button
                         }
                         if (selectedRole == UserRole.USER) {
-                            val (ok, err) = store.registerUser(identifier, email, password, ar = s.isArabic)
+                            val (ok, err) = store.registerUser(
+                                username = identifier,
+                                email = email,
+                                password = password,
+                                enrollToOrg = enrollToOrg,
+                                enrollKey = enrollKey,
+                                ar = s.isArabic
+                            )
                             if (ok) {
                                 store.login(identifier, password, UserRole.USER, ar = s.isArabic)
                                 onAuthenticated()
@@ -679,17 +820,28 @@ fun LoginScreen(
                                 orgContact = orgContact,
                                 memberRoles = memberRoles.toList(),
                                 orgKey = generatedOrgKey,
+                                enrollKey = generatedEnrollKey,
                                 ar = s.isArabic
                             )
                             if (createdMembers != null) {
-                                store.login(identifier, password, UserRole.ORGANIZATION, ar = s.isArabic)
-                                orgProvisionSummary = generatedOrgKey to createdMembers
+                                store.login(
+                                    identifier = identifier,
+                                    password = password,
+                                    selectedRole = UserRole.ORGANIZATION,
+                                    orgKey = generatedOrgKey,
+                                    ar = s.isArabic
+                                )
+                                orgProvisionSummary = OrgCreationSummary(
+                                    orgKey = generatedOrgKey,
+                                    enrollKey = generatedEnrollKey,
+                                    members = createdMembers
+                                )
                             } else {
                                 error = err
                             }
                         }
                     } else {
-                        when (val res = store.login(identifier, password, selectedRole, ar = s.isArabic)) {
+                        when (val res = store.login(identifier, password, selectedRole, orgKey = loginOrgKey, ar = s.isArabic)) {
                             is LoginResult.Success -> onAuthenticated()
                             is LoginResult.Error -> error = res.message
                         }
@@ -751,7 +903,7 @@ fun LoginScreen(
         }
     }
 
-    orgProvisionSummary?.let { (key, members) ->
+    orgProvisionSummary?.let { summary ->
         AlertDialog(
             onDismissRequest = {
                 orgProvisionSummary = null
@@ -773,7 +925,7 @@ fun LoginScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            key,
+                            summary.orgKey,
                             color = pal.primary,
                             fontWeight = FontWeight.ExtraBold,
                             fontFamily = TechMonoFont,
@@ -781,17 +933,44 @@ fun LoginScreen(
                             modifier = Modifier.weight(1f)
                         )
                         IconButton(onClick = {
-                            clipboard.setText(AnnotatedString(key))
-                            Toast.makeText(ctx, "${s.copied} $key", Toast.LENGTH_SHORT).show()
+                            clipboard.setText(AnnotatedString(summary.orgKey))
+                            Toast.makeText(ctx, "${s.copied} ${summary.orgKey}", Toast.LENGTH_SHORT).show()
                         }) {
                             Icon(Icons.Default.ContentCopy, contentDescription = s.copy, tint = pal.primary, modifier = Modifier.size(18.dp))
                         }
                     }
+
+                    Text(s.orgCreatedEnrollKeyLabel, color = pal.sub, fontSize = 12.sp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(pal.bg)
+                            .border(1.dp, pal.border, RoundedCornerShape(6.dp))
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            summary.enrollKey,
+                            color = pal.ink,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = TechMonoFont,
+                            fontSize = 15.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = {
+                            clipboard.setText(AnnotatedString(summary.enrollKey))
+                            Toast.makeText(ctx, "${s.copied} ${summary.enrollKey}", Toast.LENGTH_SHORT).show()
+                        }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = s.copy, tint = pal.primary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+
                     Text(s.provisionedEmployeesLabel, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                    LazyColumn(modifier = Modifier.heightIn(max = 180.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(members, key = { it.username }) { m ->
+                    LazyColumn(modifier = Modifier.heightIn(max = 160.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(summary.members, key = { it.username }) { m ->
                             Text(
-                                "${m.username} (${m.customRoleTitle}) | ${m.password}",
+                                "${m.username} (${m.customRoleTitle}) | ${m.tempPassword}",
                                 color = pal.sub,
                                 fontSize = 12.sp,
                                 fontFamily = TechMonoFont

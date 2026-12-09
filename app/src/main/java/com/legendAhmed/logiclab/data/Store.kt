@@ -27,6 +27,7 @@ import com.legendAhmed.logiclab.core.model.LoginResult
 import com.legendAhmed.logiclab.core.model.NotificationType
 import com.legendAhmed.logiclab.core.model.OrgActivityLog
 import com.legendAhmed.logiclab.core.model.OrganizationProfile
+import com.legendAhmed.logiclab.core.model.ProvisionedMemberInfo
 import com.legendAhmed.logiclab.core.model.StorageMode
 import com.legendAhmed.logiclab.core.model.Team
 import com.legendAhmed.logiclab.core.model.TeamMessage
@@ -36,8 +37,14 @@ import com.legendAhmed.logiclab.core.model.UserAccount
 import com.legendAhmed.logiclab.core.model.UserPermissions
 import com.legendAhmed.logiclab.core.model.UserRole
 import com.legendAhmed.logiclab.core.model.defaultTeamRoles
+import com.legendAhmed.logiclab.core.model.generateEnrollKey
 import com.legendAhmed.logiclab.core.model.generateTeamKey
+import com.legendAhmed.logiclab.core.model.generateTempPassword
+import com.legendAhmed.logiclab.core.model.hashPassword
+import com.legendAhmed.logiclab.core.model.isHashedPassword
 import com.legendAhmed.logiclab.core.model.isValidEmail
+import com.legendAhmed.logiclab.core.model.normalizeKeyCode
+import com.legendAhmed.logiclab.core.model.verifyPassword
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CompletableDeferred
@@ -169,12 +176,17 @@ class Store(private val ctx: Context) {
         val arr = JSONArray(raw)
         return List(arr.length()) { i ->
             val obj = arr.getJSONObject(i)
+            val license = obj.optString("key", "")
+            val fallbackEnroll = normalizeKeyCode(license).take(8).let {
+                if (it.length == 8) "${it.substring(0, 4)}-${it.substring(4, 8)}" else license
+            }
             OrganizationProfile(
                 id = obj.getString("id"),
                 name = obj.getString("name"),
                 department = obj.optString("dept", ""),
                 contact = obj.optString("contact", ""),
-                licenseKey = obj.optString("key", ""),
+                licenseKey = license,
+                enrollKey = obj.optString("enrollKey", "").ifBlank { fallbackEnroll },
                 ownerUsername = obj.optString("owner", "")
             )
         }.also { cachedOrgs = it }
@@ -191,6 +203,7 @@ class Store(private val ctx: Context) {
                 put("dept", org.department)
                 put("contact", org.contact)
                 put("key", org.licenseKey)
+                put("enrollKey", org.enrollKey)
                 put("owner", org.ownerUsername)
             })
         }
@@ -200,6 +213,24 @@ class Store(private val ctx: Context) {
     fun organizationById(orgId: String?): OrganizationProfile? {
         if (orgId.isNullOrBlank()) return null
         return getOrganizations().firstOrNull { it.id == orgId }
+    }
+
+    fun organizationByEnrollKey(rawKey: String): OrganizationProfile? {
+        val norm = normalizeKeyCode(rawKey)
+        if (norm.isBlank()) return null
+        return getOrganizations().firstOrNull { normalizeKeyCode(it.enrollKey) == norm }
+    }
+
+    fun regenerateOrganizationEnrollKey(orgId: String): String? {
+        val current = getOrganizations()
+        if (current.none { it.id == orgId }) return null
+        val existingNorms = current.map { normalizeKeyCode(it.enrollKey) }.toSet()
+        var nextKey: String
+        do {
+            nextKey = generateEnrollKey()
+        } while (normalizeKeyCode(nextKey) in existingNorms)
+        saveOrganizations(current.map { if (it.id == orgId) it.copy(enrollKey = nextKey) else it })
+        return nextKey
     }
 
     fun organizationMembers(orgId: String): List<UserAccount> =
@@ -216,18 +247,25 @@ class Store(private val ctx: Context) {
                 "ORGANIZATION", "ADMIN" -> UserRole.ORGANIZATION
                 else -> UserRole.USER
             }
+            val uname = obj.getString("u")
+            val plan = obj.optString("plan", "Basic")
+            val orgId = obj.optString("orgId", "").ifBlank { null }
+            val inferredProvisioned = role == UserRole.USER && orgId != null &&
+                (plan.equals("Organization", ignoreCase = true) || uname.startsWith("Emp#", ignoreCase = true))
+            val isProvisioned = if (obj.has("orgProv")) obj.optBoolean("orgProv", false) else inferredProvisioned
             UserAccount(
-                username = obj.getString("u"),
+                username = uname,
                 email = obj.optString("email", ""),
                 password = obj.getString("p"),
                 role = role,
-                plan = obj.optString("plan", "Basic"),
+                plan = plan,
                 age = obj.optInt("age", 18),
-                organizationId = obj.optString("orgId", "").ifBlank { null },
+                organizationId = orgId,
                 customRoleTitle = obj.optString("roleTitle", ""),
                 avatarIcon = obj.optString("avatarIcon", ""),
                 avatarPhotoPath = obj.optString("avatarPhoto", "").ifBlank { null },
-                permissions = parsePermissions(obj.optJSONObject("perms"))
+                permissions = parsePermissions(obj.optJSONObject("perms")),
+                isOrgProvisioned = isProvisioned
             )
         }.also { cachedUsers = it }
     }
@@ -249,6 +287,7 @@ class Store(private val ctx: Context) {
                 put("avatarIcon", user.avatarIcon)
                 put("avatarPhoto", user.avatarPhotoPath ?: "")
                 put("perms", serializePermissions(user.permissions))
+                put("orgProv", user.isOrgProvisioned)
             })
         }
         putString("users_json", arr.toString())
@@ -268,6 +307,8 @@ class Store(private val ctx: Context) {
         password: String,
         plan: String = "Basic",
         age: Int = 18,
+        enrollToOrg: Boolean = false,
+        enrollKey: String = "",
         ar: Boolean = false
     ): Pair<Boolean, String?> {
         val clean = username.trim()
@@ -278,6 +319,11 @@ class Store(private val ctx: Context) {
         if (!isValidEmail(cleanEmail)) {
             return false to if (ar) "يرجى إدخال بريد إلكتروني صحيح." else "Please enter a valid email address."
         }
+        val matchedOrg = if (enrollToOrg) {
+            organizationByEnrollKey(enrollKey)
+                ?: return false to if (ar) "مفتاح الانضمام للمؤسسة غير صحيح أو مفقود." else "Invalid or missing Organization Enrollment Key."
+        } else null
+
         val current = getUsers().toMutableList()
         if (current.any { it.username.equals(clean, ignoreCase = true) }) {
             return false to if (ar) "اسم المستخدم موجود بالفعل." else "Username already exists."
@@ -289,16 +335,31 @@ class Store(private val ctx: Context) {
             UserAccount(
                 username = clean,
                 email = cleanEmail,
-                password = password,
+                password = hashPassword(password),
                 role = UserRole.USER,
-                plan = plan,
+                plan = if (matchedOrg != null) "Enrolled" else plan,
                 age = age,
-                organizationId = null,
-                customRoleTitle = "Standard",
-                permissions = UserPermissions()
+                organizationId = matchedOrg?.id,
+                customRoleTitle = if (matchedOrg != null) "Enrolled" else "Standard",
+                permissions = UserPermissions(),
+                isOrgProvisioned = false
             )
         )
         saveUsers(current)
+        if (matchedOrg != null) {
+            recordOrgUserActivity(
+                actorUsername = clean,
+                title = "User Enrolled",
+                detail = "$clean enrolled in ${matchedOrg.name} via enrollment key.",
+                type = NotificationType.SYSTEM
+            )
+            pushNotification(
+                recipientUsername = matchedOrg.ownerUsername,
+                title = if (ar) "عضو جديد منضم" else "New Enrolled Member",
+                body = if (ar) "انضم '$clean' إلى '${matchedOrg.name}' عبر مفتاح الانضمام." else "'$clean' enrolled into '${matchedOrg.name}' using the enrollment key.",
+                type = NotificationType.SYSTEM
+            )
+        }
         return true to null
     }
 
@@ -311,13 +372,16 @@ class Store(private val ctx: Context) {
         orgContact: String,
         memberRoles: List<String>,
         orgKey: String,
+        enrollKey: String = generateEnrollKey(),
         ar: Boolean = false
-    ): Pair<List<UserAccount>?, String?> {
+    ): Pair<List<ProvisionedMemberInfo>?, String?> {
         val cleanOwner = ownerUsername.trim()
         val cleanEmail = ownerEmail.trim()
         val cleanOrg = orgName.trim()
         val cleanDept = orgDepartment.trim()
         val cleanContact = orgContact.trim()
+        val cleanOrgKey = orgKey.trim().uppercase()
+        val cleanEnrollKey = enrollKey.trim().uppercase().ifBlank { generateEnrollKey() }
 
         if (cleanOwner.isBlank() || ownerPassword.isBlank()) {
             return null to if (ar) "اسم مستخدم المالك وكلمة المرور مطلوبان." else "Owner username and password are required."
@@ -327,6 +391,9 @@ class Store(private val ctx: Context) {
         }
         if (cleanOrg.isBlank() || cleanDept.isBlank() || cleanContact.isBlank()) {
             return null to if (ar) "يرجى ملء جميع بيانات المؤسسة." else "Please fill in all organization details."
+        }
+        if (normalizeKeyCode(cleanOrgKey).length < 8) {
+            return null to if (ar) "مفتاح المؤسسة غير صالح." else "Invalid organization login key."
         }
         val current = getUsers().toMutableList()
         if (current.any { it.username.equals(cleanOwner, ignoreCase = true) }) {
@@ -344,7 +411,8 @@ class Store(private val ctx: Context) {
                 name = cleanOrg,
                 department = cleanDept,
                 contact = cleanContact,
-                licenseKey = orgKey,
+                licenseKey = cleanOrgKey,
+                enrollKey = cleanEnrollKey,
                 ownerUsername = cleanOwner
             )
         )
@@ -353,34 +421,38 @@ class Store(private val ctx: Context) {
         val ownerAccount = UserAccount(
             username = cleanOwner,
             email = cleanEmail,
-            password = ownerPassword,
+            password = hashPassword(ownerPassword),
             role = UserRole.ORGANIZATION,
             plan = "Organization",
             age = 25,
             organizationId = orgId,
             customRoleTitle = "Owner",
-            permissions = UserPermissions()
+            permissions = UserPermissions(),
+            isOrgProvisioned = false
         )
         current.add(ownerAccount)
 
         val slug = cleanOrg.lowercase().filter { it.isLetterOrDigit() }.ifBlank { "org" }.take(10)
-        val createdMembers = ArrayList<UserAccount>()
+        val createdMembers = ArrayList<ProvisionedMemberInfo>()
         memberRoles.forEach { roleInput ->
             val empName = nextDefaultEmpUsername(current)
             val empNum = empName.removePrefix("Emp#")
+            val roleTitle = roleInput.trim().ifBlank { "Member" }
+            val tempPass = generateTempPassword()
             val member = UserAccount(
                 username = empName,
                 email = "emp$empNum@$slug.org",
-                password = "emp${empNum}123",
+                password = hashPassword(tempPass),
                 role = UserRole.USER,
                 plan = "Organization",
                 age = 22,
                 organizationId = orgId,
-                customRoleTitle = roleInput.trim().ifBlank { "Member" },
-                permissions = UserPermissions()
+                customRoleTitle = roleTitle,
+                permissions = UserPermissions(),
+                isOrgProvisioned = true
             )
             current.add(member)
-            createdMembers.add(member)
+            createdMembers.add(ProvisionedMemberInfo(empName, roleTitle, tempPass))
         }
         saveUsers(current)
         return createdMembers to null
@@ -415,13 +487,14 @@ class Store(private val ctx: Context) {
             UserAccount(
                 username = clean,
                 email = cleanEmail,
-                password = password,
+                password = hashPassword(password),
                 role = UserRole.USER,
                 plan = "Organization",
                 age = age.coerceIn(12, 100),
                 organizationId = orgId,
                 customRoleTitle = customRoleTitle.trim().ifBlank { "Member" },
-                permissions = permissions
+                permissions = permissions,
+                isOrgProvisioned = true
             )
         )
         saveUsers(current)
@@ -440,8 +513,8 @@ class Store(private val ctx: Context) {
     ): Pair<Boolean, String?> {
         val cleanNew = newUsername.trim()
         val cleanEmail = email.trim()
-        if (cleanNew.isBlank() || password.isBlank()) {
-            return false to if (ar) "لا يمكن أن يكون اسم المستخدم أو كلمة المرور فارغاً." else "Username and password cannot be empty."
+        if (cleanNew.isBlank()) {
+            return false to if (ar) "لا يمكن أن يكون اسم المستخدم فارغاً." else "Username cannot be empty."
         }
         if (cleanEmail.isNotBlank() && !isValidEmail(cleanEmail)) {
             return false to if (ar) "صيغة البريد الإلكتروني غير صالحة." else "Invalid email format."
@@ -461,12 +534,13 @@ class Store(private val ctx: Context) {
             return false to if (ar) "البريد '$cleanEmail' مستخدم بالفعل." else "Email '$cleanEmail' is already used."
         }
 
+        val nextPassHash = if (password.isNotBlank()) hashPassword(password) else target.password
         val updatedUsers = current.map { u ->
             if (u.username.equals(oldUsername, ignoreCase = true)) {
                 u.copy(
                     username = cleanNew,
                     email = cleanEmail,
-                    password = password,
+                    password = nextPassHash,
                     age = age.coerceIn(12, 100),
                     customRoleTitle = customRoleTitle.trim().ifBlank { u.customRoleTitle },
                     permissions = permissions
@@ -524,23 +598,7 @@ class Store(private val ctx: Context) {
         return true to null
     }
 
-    fun deleteOrganizationMember(username: String): Boolean {
-        val current = getUsers()
-        val target = current.firstOrNull { it.username.equals(username, ignoreCase = true) } ?: return false
-        if (target.role == UserRole.ORGANIZATION) return false
-        saveUsers(current.filterNot { it.username.equals(username, ignoreCase = true) })
-        if (currentUser()?.equals(username, ignoreCase = true) == true) {
-            logout()
-        }
-        return true
-    }
-
-    fun deleteAccount(username: String): Boolean {
-        val current = getUsers()
-        val target = current.firstOrNull { it.username.equals(username, ignoreCase = true) } ?: return false
-        val canonical = target.username
-
-        // Clean up DataStore entries scoped to this account
+    private fun purgeUserArtifacts(canonical: String) {
         val userPrefix = "u_${canonical}_"
         val scopedKeys = snapshot.keys.filter { it.startsWith(userPrefix) }
         scopedKeys.forEach { snapshot.remove(it) }
@@ -553,31 +611,112 @@ class Store(private val ctx: Context) {
                 }
             }
         }
-
-        // Leave all teams the user participates in
         teamsForUser(canonical).forEach { team ->
             leaveTeam(team.id, canonical)
         }
+    }
 
-        // Clean up user's targeted notifications
+    fun deleteOrganizationMember(username: String): Boolean {
+        val current = getUsers()
+        val target = current.firstOrNull { it.username.equals(username, ignoreCase = true) } ?: return false
+        if (target.role == UserRole.ORGANIZATION) return false
+        if (!target.isOrgProvisioned) {
+            // Enrolled user: revoke org access without deleting their personal account or circuits
+            val updated = current.map { u ->
+                if (u.username.equals(target.username, ignoreCase = true)) {
+                    u.copy(
+                        organizationId = null,
+                        plan = "Basic",
+                        customRoleTitle = "Standard",
+                        permissions = UserPermissions(),
+                        isOrgProvisioned = false
+                    )
+                } else u
+            }
+            saveUsers(updated)
+            return true
+        }
+        // Account created by/with organization: delete completely
+        purgeUserArtifacts(target.username)
         val remainingNotifs = allNotifications().filterNot {
-            it.recipientUsername.equals(canonical, ignoreCase = true)
+            it.recipientUsername.equals(target.username, ignoreCase = true)
         }
         saveNotifications(remainingNotifs)
+        saveUsers(current.filterNot { it.username.equals(target.username, ignoreCase = true) })
+        if (currentUser()?.equals(target.username, ignoreCase = true) == true) {
+            logout()
+        }
+        return true
+    }
+
+    fun deleteAccount(username: String): Boolean {
+        val current = getUsers()
+        val target = current.firstOrNull { it.username.equals(username, ignoreCase = true) } ?: return false
+        val canonical = target.username
+
+        purgeUserArtifacts(canonical)
+        val remainingNotifs = allNotifications().filterNot {
+            it.recipientUsername.equals(canonical, ignoreCase = true)
+        }.toMutableList()
 
         var updatedUsers = current.filterNot { it.username.equals(canonical, ignoreCase = true) }
 
-        // If owner deletes their Organization account, remove the organization and detach members
+        // If owner deletes their Organization account:
+        // 1) Delete all accounts created with/by the organization (isOrgProvisioned == true).
+        // 2) Revoke (do NOT delete) any enrolled user accounts (isOrgProvisioned == false).
         if (target.role == UserRole.ORGANIZATION && !target.organizationId.isNullOrBlank()) {
             val orgId = target.organizationId
+            val orgName = organizationById(orgId)?.name ?: "Organization"
             val remainingOrgs = getOrganizations().filterNot { it.id == orgId }
             saveOrganizations(remainingOrgs)
             clearOrgActivities(orgId)
-            updatedUsers = updatedUsers.map { u ->
-                if (u.organizationId == orgId) u.copy(organizationId = null, permissions = UserPermissions()) else u
+
+            val orgProvisionedNames = HashSet<String>()
+            val revokedUsers = ArrayList<String>()
+
+            updatedUsers = updatedUsers.mapNotNull { u ->
+                if (u.organizationId == orgId) {
+                    if (u.isOrgProvisioned) {
+                        orgProvisionedNames.add(u.username)
+                        purgeUserArtifacts(u.username)
+                        null
+                    } else {
+                        revokedUsers.add(u.username)
+                        u.copy(
+                            organizationId = null,
+                            plan = "Basic",
+                            customRoleTitle = "Standard",
+                            permissions = UserPermissions(),
+                            isOrgProvisioned = false
+                        )
+                    }
+                } else {
+                    u
+                }
+            }
+
+            if (orgProvisionedNames.isNotEmpty()) {
+                remainingNotifs.removeAll { notif ->
+                    orgProvisionedNames.any { it.equals(notif.recipientUsername, ignoreCase = true) }
+                }
+            }
+            revokedUsers.forEach { enrolledUser ->
+                remainingNotifs.add(
+                    0,
+                    AppNotification(
+                        id = "n_${System.currentTimeMillis()}_${enrolledUser.hashCode()}",
+                        recipientUsername = enrolledUser,
+                        title = "Organization Membership Revoked",
+                        body = "Organization '$orgName' was deleted. Your enrollment was revoked, and your personal account remains active.",
+                        type = NotificationType.SYSTEM,
+                        timestamp = System.currentTimeMillis(),
+                        read = false
+                    )
+                )
             }
         }
 
+        saveNotifications(remainingNotifs)
         saveUsers(updatedUsers)
         if (currentUser()?.equals(canonical, ignoreCase = true) == true) {
             logout()
@@ -589,13 +728,14 @@ class Store(private val ctx: Context) {
         identifier: String,
         password: String,
         selectedRole: UserRole = UserRole.USER,
+        orgKey: String = "",
         ar: Boolean = false
     ): LoginResult {
         val clean = identifier.trim()
         val match = getUsers().firstOrNull {
             (it.username.equals(clean, ignoreCase = true) ||
                 (it.email.isNotBlank() && it.email.equals(clean, ignoreCase = true))) &&
-                it.password == password
+                verifyPassword(password, it.password)
         } ?: return LoginResult.Error(
             if (ar) "اسم المستخدم/البريد أو كلمة المرور غير صحيحة." else "Invalid username/email or password."
         )
@@ -611,6 +751,32 @@ class Store(private val ctx: Context) {
                 else "This account is registered under $expected. Select $expected role."
             )
         }
+
+        if (selectedRole == UserRole.ORGANIZATION) {
+            val cleanOrgKey = normalizeKeyCode(orgKey)
+            if (cleanOrgKey.isBlank()) {
+                return LoginResult.Error(
+                    if (ar) "يرجى إدخال مفتاح المؤسسة المُعطى عند التسجيل."
+                    else "Please enter the Organization Key given during registration."
+                )
+            }
+            val org = organizationById(match.organizationId)
+            if (org == null || normalizeKeyCode(org.licenseKey) != cleanOrgKey) {
+                return LoginResult.Error(
+                    if (ar) "مفتاح المؤسسة غير صحيح لهذا الحساب."
+                    else "Invalid Organization Key for this account."
+                )
+            }
+        }
+
+        // Transparently upgrade any legacy plaintext password to PBKDF2-HMAC-SHA256
+        if (!isHashedPassword(match.password)) {
+            val upgraded = getUsers().map {
+                if (it.username.equals(match.username, ignoreCase = true)) it.copy(password = hashPassword(password)) else it
+            }
+            saveUsers(upgraded)
+        }
+
         putString("active_user", match.username)
         recordOrgUserActivity(
             actorUsername = match.username,
@@ -915,14 +1081,10 @@ class Store(private val ctx: Context) {
 
     // --- 3. 8-Character Share Key Export / Import (XXXX-XXXX) ---
     fun exportWithKey(data: String): String {
-        val alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
         val json = JSONObject(dsString("shared_circuits_json", "{}") ?: "{}")
         var key: String
         do {
-            val raw = buildString {
-                repeat(8) { append(alphabet.random()) }
-            }
-            key = "${raw.substring(0, 4)}-${raw.substring(4, 8)}"
+            key = generateEnrollKey()
         } while (json.has(key))
         json.put(key, data)
         putString("shared_circuits_json", json.toString())

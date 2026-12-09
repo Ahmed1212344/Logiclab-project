@@ -1,0 +1,55 @@
+name: Android Security & CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+permissions:
+  contents: read
+
+jobs:
+  secret-and-hygiene-scan:
+    name: Secret & Hygiene Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify no production keystores or secret files are committed
+        run: |
+          set -euo pipefail
+          FORBIDDEN=$(git ls-files | grep -E '(\.jks$|\.p12$|\.pem$|\.pk8$|^\.env$|^\.env\.|key\.properties$|secrets\.properties$|google-services\.json$)' | grep -v '^\.env\.example$' || true)
+          if [ -n "$FORBIDDEN" ]; then
+            echo "ERROR: Sensitive files committed to repository:"
+            echo "$FORBIDDEN"
+            exit 1
+          fi
+
+      - name: Scan source for embedded private keys
+        run: |
+          set -euo pipefail
+          if git grep -nE "BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY" -- . ':(exclude).github/**'; then
+            echo "ERROR: Embedded private key detected in tracked files."
+            exit 1
+          fi
+
+  build-and-unit-tests:
+    name: Compile & Run Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Compile Kotlin & Run Unit Tests
+        run: ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --no-daemon
