@@ -40,3 +40,4 @@ secrets.properties
 google-services.json
 firebase-applet-config.json
 
+/debug.keystore
