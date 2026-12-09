@@ -1,11 +1,10 @@
-package com.legendAhmed.logiclab
+package com.legendAhmed.logiclab.ui.dialogs
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,6 +59,14 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.legendAhmed.logiclab.core.localization.LocalAppStrings
+import com.legendAhmed.logiclab.core.model.NotificationType
+import com.legendAhmed.logiclab.core.model.UserAccount
+import com.legendAhmed.logiclab.core.model.UserPermissions
+import com.legendAhmed.logiclab.core.model.UserRole
+import com.legendAhmed.logiclab.data.Store
+import com.legendAhmed.logiclab.ui.components.Pill
+import com.legendAhmed.logiclab.ui.components.UserAvatar
 import com.legendAhmed.logiclab.ui.theme.Danger
 import com.legendAhmed.logiclab.ui.theme.OnlineGreen
 import com.legendAhmed.logiclab.ui.theme.Pal
@@ -311,6 +318,7 @@ fun OrganizationOwnerDialog(
                                 val enabledCount = (if (p.canCreateProject) 1 else 0) +
                                     (if (p.canDeleteProject) 1 else 0) +
                                     (if (p.canEditCircuit) 1 else 0) +
+                                    (if (p.canSaveProject) 1 else 0) +
                                     (if (p.canUseFullMode) 1 else 0) +
                                     (if (p.canShareExport) 1 else 0) +
                                     (if (p.canImport) 1 else 0)
@@ -392,7 +400,7 @@ fun OrganizationOwnerDialog(
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.Top
                                 ) {
-                                    Box(
+                                    androidx.compose.foundation.layout.Box(
                                         modifier = Modifier
                                             .size(30.dp)
                                             .clip(RoundedCornerShape(4.dp))
@@ -674,7 +682,7 @@ private fun MemberEditorDialog(
                                 Text(s.allowAllBtn, color = pal.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                             TextButton(onClick = {
-                                perms = UserPermissions(false, false, false, false, false, false)
+                                perms = UserPermissions(false, false, false, false, false, false, false)
                             }) {
                                 Text(s.lockAllBtn, color = Danger, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
@@ -682,12 +690,27 @@ private fun MemberEditorDialog(
                     }
                 }
                 item {
-                    PermSwitchItem(s.permCreateProjects, perms.canCreateProject) { perms = perms.copy(canCreateProject = it) }
-                    PermSwitchItem(s.permDeleteProjects, perms.canDeleteProject) { perms = perms.copy(canDeleteProject = it) }
-                    PermSwitchItem(s.permEditCanvas, perms.canEditCircuit) { perms = perms.copy(canEditCircuit = it) }
-                    PermSwitchItem(s.permFullAnalog, perms.canUseFullMode) { perms = perms.copy(canUseFullMode = it) }
-                    PermSwitchItem(s.permExportShare, perms.canShareExport) { perms = perms.copy(canShareExport = it) }
-                    PermSwitchItem(s.permImportProjects, perms.canImport) { perms = perms.copy(canImport = it) }
+                    PermSwitchItem(s.permCreateProjects, perms.canCreateProject, "perm_create_switch") {
+                        perms = perms.copy(canCreateProject = it)
+                    }
+                    PermSwitchItem(s.permDeleteProjects, perms.canDeleteProject, "perm_delete_switch") {
+                        perms = perms.copy(canDeleteProject = it)
+                    }
+                    PermSwitchItem(s.permEditCanvas, perms.canEditCircuit, "perm_edit_switch") {
+                        perms = perms.copy(canEditCircuit = it)
+                    }
+                    PermSwitchItem(s.permSaveProjects, perms.canSaveProject, "perm_save_switch") {
+                        perms = perms.copy(canSaveProject = it)
+                    }
+                    PermSwitchItem(s.permFullAnalog, perms.canUseFullMode, "perm_full_switch") {
+                        perms = perms.copy(canUseFullMode = it)
+                    }
+                    PermSwitchItem(s.permExportShare, perms.canShareExport, "perm_export_switch") {
+                        perms = perms.copy(canShareExport = it)
+                    }
+                    PermSwitchItem(s.permImportProjects, perms.canImport, "perm_import_switch") {
+                        perms = perms.copy(canImport = it)
+                    }
                 }
                 if (error != null) {
                     item { Text(error!!, color = Danger, fontSize = 12.sp) }
@@ -710,13 +733,13 @@ private fun MemberEditorDialog(
 }
 
 @Composable
-private fun PermSwitchItem(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun PermSwitchItem(label: String, checked: Boolean, testTag: String, onChange: (Boolean) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(label, fontSize = 12.5.sp)
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(testTag))
     }
 }

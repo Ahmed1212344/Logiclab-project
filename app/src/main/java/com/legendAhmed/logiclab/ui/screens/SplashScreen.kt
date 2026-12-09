@@ -1,4 +1,4 @@
-package com.legendAhmed.logiclab
+package com.legendAhmed.logiclab.ui.screens
 
 import android.widget.ImageView
 import androidx.compose.foundation.BorderStroke
@@ -50,6 +50,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.legendAhmed.logiclab.R
+import com.legendAhmed.logiclab.core.localization.LocalAppStrings
 import com.legendAhmed.logiclab.ui.theme.Pal
 import com.legendAhmed.logiclab.ui.theme.TechMonoFont
 

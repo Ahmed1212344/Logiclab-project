@@ -1,14 +1,25 @@
 package com.legendAhmed.logiclab
 
+import com.legendAhmed.logiclab.core.localization.AppLanguage
+import com.legendAhmed.logiclab.core.localization.stringsFor
+import com.legendAhmed.logiclab.core.model.ChatMediaType
+import com.legendAhmed.logiclab.core.model.Kind
+import com.legendAhmed.logiclab.core.model.LessonCategory
+import com.legendAhmed.logiclab.core.model.Mode
+import com.legendAhmed.logiclab.core.model.TeamMessage
+import com.legendAhmed.logiclab.core.model.UserPermissions
+import com.legendAhmed.logiclab.core.simulation.Circuit
+import com.legendAhmed.logiclab.core.simulation.buildDemo
+import com.legendAhmed.logiclab.core.simulation.buildTruthTable
+import com.legendAhmed.logiclab.core.simulation.lessons
+import com.legendAhmed.logiclab.data.isValidCircuitDocument
+import java.math.BigInteger
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
-import org.junit.Assert.*
-
-/**
- * Example local unit test, which will execute on the development machine (host).
- *
- * See [testing documentation](http://d.android.com/tools/testing).
- */
 class ExampleUnitTest {
     @Test
     fun addition_isCorrect() {
@@ -63,8 +74,11 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun learnLessons_allBuildNonEmptyWiredCircuits() {
-        assertEquals(14, lessons.size)
+    fun learnLessons_all27BuildNonEmptyWiredCircuitsAcrossCategories() {
+        assertEquals(27, lessons.size)
+        assertTrue(lessons.any { it.category == LessonCategory.COMBINATIONAL })
+        assertTrue(lessons.any { it.category == LessonCategory.SEQUENTIAL })
+        assertTrue(lessons.any { it.category == LessonCategory.ELECTRONICS })
         lessons.forEach { lesson ->
             val c = Circuit()
             buildDemo(c, lesson.key)
@@ -72,6 +86,33 @@ class ExampleUnitTest {
             assertTrue("Expected nodes for ${lesson.key}", c.nodes.isNotEmpty())
             assertTrue("Expected wires for ${lesson.key}", c.wires.isNotEmpty())
         }
+    }
+
+    @Test
+    fun truthTable_supportsOver11InputsWithPagedBigIntegerRows() {
+        val c = Circuit()
+        val inputs = (0 until 13).map { idx ->
+            c.add(Kind.SWITCH, idx * 40f, 40f, label = "X$idx")
+        }
+        val andGate = c.add(Kind.AND, 260f, 100f)
+        val lamp = c.add(Kind.LAMP, 420f, 100f, label = "OUT")
+        c.connect(inputs[0], 0, andGate, 0)
+        c.connect(inputs[1], 0, andGate, 1)
+        c.connect(andGate, 2, lamp, 0)
+
+        val ttPage0 = buildTruthTable(c, page = BigInteger.ZERO, pageSize = 64)
+        assertNull(ttPage0.error)
+        assertEquals(13, ttPage0.nIn)
+        assertEquals(BigInteger.valueOf(8192), ttPage0.totalRows)
+        assertEquals(64, ttPage0.rows.size)
+    }
+
+    @Test
+    fun userPermissions_includesDedicatedCanSaveProjectToggle() {
+        val defaultPerms = UserPermissions()
+        assertTrue(defaultPerms.canSaveProject)
+        val blockedSave = defaultPerms.copy(canSaveProject = false)
+        assertFalse(blockedSave.canSaveProject)
     }
 
     @Test
@@ -96,7 +137,7 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun localization_containsCameraMicAndChatMediaStrings() {
+    fun localization_containsPermissionsWireDeleteAccountAndCategories() {
         val en = stringsFor(AppLanguage.EN)
         val ar = stringsFor(AppLanguage.AR)
         assertTrue(en.cameraPermTitle.isNotBlank())
@@ -105,10 +146,14 @@ class ExampleUnitTest {
         assertTrue(ar.micPermTitle.isNotBlank())
         assertTrue(en.voiceNoteLabel.isNotBlank())
         assertTrue(ar.voiceNoteLabel.isNotBlank())
-        assertTrue(en.recommendedSecurityTitle.isNotBlank())
-        assertTrue(ar.recommendedSecurityTitle.isNotBlank())
-        assertTrue(en.skipBtn.isNotBlank())
-        assertTrue(ar.skipBtn.isNotBlank())
+        assertEquals("Wire", en.toolWire)
+        assertTrue(ar.toolWire.isNotBlank())
+        assertTrue(en.permSaveProjects.isNotBlank())
+        assertTrue(ar.permSaveProjects.isNotBlank())
+        assertTrue(en.deleteAccountBtn.isNotBlank())
+        assertTrue(ar.deleteAccountBtn.isNotBlank())
+        assertTrue(en.categoryCombinational.isNotBlank())
+        assertTrue(ar.categorySequential.isNotBlank())
     }
 
     @Test

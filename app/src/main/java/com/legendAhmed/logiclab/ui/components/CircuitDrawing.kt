@@ -1,4 +1,4 @@
-package com.legendAhmed.logiclab
+package com.legendAhmed.logiclab.ui.components
 
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -15,6 +15,13 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
+import com.legendAhmed.logiclab.core.model.Dim
+import com.legendAhmed.logiclab.core.model.Kind
+import com.legendAhmed.logiclab.core.model.Mode
+import com.legendAhmed.logiclab.core.model.Node
+import com.legendAhmed.logiclab.core.model.Role
+import com.legendAhmed.logiclab.core.model.formatValue
+import com.legendAhmed.logiclab.core.simulation.Circuit
 import com.legendAhmed.logiclab.ui.theme.Danger
 import com.legendAhmed.logiclab.ui.theme.LampOn
 import com.legendAhmed.logiclab.ui.theme.Pal
@@ -23,7 +30,7 @@ import com.legendAhmed.logiclab.ui.theme.UiFont
 import kotlin.math.abs
 import kotlin.math.max
 
-/* ============================ Drawing ============================ */
+/* ============================ Canvas & Circuit Drawing ============================ */
 
 private val WIRE_STROKE = Stroke(width = 3.0f, cap = StrokeCap.Butt)
 private val WIRE_DASHED_STROKE = Stroke(
@@ -40,7 +47,7 @@ private val CORNER_3 = CornerRadius(3f)
 private val CORNER_2 = CornerRadius(2f)
 private val scratchPath = Path()
 
-internal fun bez(a: Offset, da: Pair<Int, Int>, b: Offset, db: Pair<Int, Int>): List<Offset> {
+fun bez(a: Offset, da: Pair<Int, Int>, b: Offset, db: Pair<Int, Int>): List<Offset> {
     val dist = max(40f, max(abs(b.x - a.x), abs(b.y - a.y)) / 2f)
     return listOf(
         a,
@@ -50,12 +57,12 @@ internal fun bez(a: Offset, da: Pair<Int, Int>, b: Offset, db: Pair<Int, Int>): 
     )
 }
 
-internal fun bezAt(c: List<Offset>, t: Float): Offset {
+fun bezAt(c: List<Offset>, t: Float): Offset {
     val u = 1f - t
     return c[0] * (u * u * u) + c[1] * (3f * u * u * t) + c[2] * (3f * u * t * t) + c[3] * (t * t * t)
 }
 
-internal fun DrawScope.drawWire(
+fun DrawScope.drawWire(
     a: Offset,
     da: Pair<Int, Int>,
     b: Offset,
@@ -86,7 +93,7 @@ internal fun DrawScope.drawWire(
 }
 
 /** Text is drawn inside the zoom transform, so its size is given in world dp. align: -1 left, 0 center, 1 right. */
-internal fun DrawScope.drawLabel(
+fun DrawScope.drawLabel(
     tm: TextMeasurer,
     text: String,
     anchor: Offset,
@@ -111,9 +118,9 @@ internal fun DrawScope.drawLabel(
     drawText(r, topLeft = Offset(x, anchor.y - r.size.height / 2f))
 }
 
-internal val SEGMENTS = intArrayOf(63, 6, 91, 79, 102, 109, 125, 7, 127, 111, 119, 124, 57, 94, 121, 113)
+val SEGMENTS = intArrayOf(63, 6, 91, 79, 102, 109, 125, 7, 127, 111, 119, 124, 57, 94, 121, 113)
 
-internal fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal, selected: Boolean) {
+fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal, selected: Boolean) {
     val k = n.kind
     val w = Dim.w(k)
     val h = Dim.h(k)

@@ -1,4 +1,4 @@
-package com.legendAhmed.logiclab
+package com.legendAhmed.logiclab.ui.screens
 
 import android.Manifest
 import android.graphics.BitmapFactory
@@ -89,6 +89,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -99,6 +100,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import com.legendAhmed.logiclab.core.localization.LocalAppStrings
+import com.legendAhmed.logiclab.core.model.ChatMediaType
+import com.legendAhmed.logiclab.core.model.Team
+import com.legendAhmed.logiclab.core.model.TeamMessage
+import com.legendAhmed.logiclab.core.model.TeamPublicProject
+import com.legendAhmed.logiclab.core.model.UserRole
+import com.legendAhmed.logiclab.core.model.generateTeamKey
+import com.legendAhmed.logiclab.data.Store
+import com.legendAhmed.logiclab.ui.components.Pill
+import com.legendAhmed.logiclab.ui.components.UserAvatar
 import com.legendAhmed.logiclab.ui.theme.Danger
 import com.legendAhmed.logiclab.ui.theme.OnlineGreen
 import com.legendAhmed.logiclab.ui.theme.Pal
@@ -178,7 +189,6 @@ fun TeamsTabContent(
             contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 32.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. + Join Team
             item {
                 TeamActionCard(
                     title = s.joinTeamTitle,
@@ -194,7 +204,6 @@ fun TeamsTabContent(
                 )
             }
 
-            // 2. + Create New Team (under Join Team)
             item {
                 TeamActionCard(
                     title = s.createTeamTitle,
@@ -207,7 +216,6 @@ fun TeamsTabContent(
                 )
             }
 
-            // 3. Search Team (under Create New Team)
             item {
                 TeamActionCard(
                     title = s.searchTeamTitle,
@@ -390,7 +398,7 @@ fun TeamsTabContent(
 private fun TeamActionCard(
     title: String,
     subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     accent: Color,
     pal: Pal,
     testTag: String,
@@ -694,7 +702,6 @@ fun TeamDetailScreen(
     BackHandler { onBack() }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Team header bar
         val controlShape = RoundedCornerShape(6.dp)
         Column(
             modifier = Modifier
@@ -1732,16 +1739,16 @@ private fun EditTeamKeyDialog(
 }
 
 private val roleColorSwatches = listOf(
-    0xFF64748BL, // Slate
-    0xFF7C3AEDL, // Violet
-    0xFF2563EBL, // Blue
-    0xFF0D9488L, // Teal
-    0xFF16A34AL, // Emerald
-    0xFFD97706L, // Amber
-    0xFFDC2626L, // Crimson
-    0xFFEA580CL, // Orange
-    0xFF0284C7L, // Ocean
-    0xFF4F46E5L  // Indigo
+    0xFF64748BL,
+    0xFF7C3AEDL,
+    0xFF2563EBL,
+    0xFF0D9488L,
+    0xFF16A34AL,
+    0xFFD97706L,
+    0xFFDC2626L,
+    0xFFEA580CL,
+    0xFF0284C7L,
+    0xFF4F46E5L
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1983,5 +1990,3 @@ private fun MemberModerationDialog(
         }
     )
 }
-
-
