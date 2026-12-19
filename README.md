@@ -87,8 +87,6 @@ See [`SECURITY.md`](SECURITY.md) for full details:
 
 ## 📱 App Screenshots
 
-> *(Add your captured screenshots to `docs/screenshots/` to display them in the gallery below)*
-
 ### 1. Authentication, Home, & Settings (Light & Dark Mode)
 | Login & Register | Home (Light Mode) | Home (Dark Mode) | Settings & Appearance |
 | :---: | :---: | :---: | :---: |
