@@ -42,9 +42,10 @@
 * **90° Component Rotation & Copy/Paste:** Select any component in **Move** mode to rotate it in 90-degree increments (automatically updating pin positions and cubic-Bezier wire tangents) or duplicate components with preserved properties and pin roles.
 * **Four Dedicated Workspace Tools:**
     * **Move:** Drag components across the grid; tap switches to toggle or hold push buttons.
-    * **Pan / Wire:** Drag between pins to draw smooth cubic-Bezier wires that glow with a gradient when carrying a `HIGH` (`1`) signal. Tap IC pins to cycle pin roles (`In`, `Out`, `NC`).
+    * **Wire:** Drag between pins to draw smooth cubic-Bezier wires that glow with a gradient when carrying a `HIGH` (`1`) signal , `LOW` (`0`) signal.
     * **Erase:** Tap any component or wire to remove it.
     * **Label:** Rename components or customize resistance ($\Omega$) and battery voltage ($V$) values.
+    * **Table:** Generate truth table with 2^n Input binary value Depending on how many input element exsist in editor.
 
 ### 3. Educational Curriculum & Truth Table Engine
 
