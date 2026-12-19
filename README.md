@@ -92,7 +92,7 @@ See [`SECURITY.md`](SECURITY.md) for full details:
 | :---: | :---: | :---: | :---: | :---: | :---: |
 | <img src="docs/screenshots/" width="200" alt="Login Screen" /> | <img src="docs/screenshots/" width="200" alt="Home Light" /> | <img src="docs/screenshots/" width="200" alt="Home Dark" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> |
 
-### 2. Splash Screen, Authentication, Home, Project & Settings (Dark Mode)
+### 2. Splash Screen, Authentication, Home, Project & Settings (LightMode)
 | Splash Screen | Login Screen | Register Screen | Home Screen | Project Screen | Settings & Appearance |
 | :---: | :---: | :---: | :---: | :---: | :---: |
 | <img src="docs/screenshots/" width="200" alt="Login Screen" /> | <img src="docs/screenshots/" width="200" alt="Home Light" /> | <img src="docs/screenshots/" width="200" alt="Home Dark" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> |
