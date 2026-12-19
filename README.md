@@ -7,7 +7,7 @@
 ![Storage](https://img.shields.io/badge/Storage-Jetpack%20DataStore-FFCA28?style=for-the-badge&logo=android&logoColor=black)
 ![Localization](https://img.shields.io/badge/Languages-EN%20%7C%20AR%20(RTL)-00BFA5?style=for-the-badge)
 
-> **Note:** The app is actively evolving, so you may encounter minor bugs or experimental features.
+> **Note:** The app is in Devolpment, so you may Notice some  minor bugs or experimental features.
 
 ---
 
