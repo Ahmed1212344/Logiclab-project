@@ -87,13 +87,19 @@ See [`SECURITY.md`](SECURITY.md) for full details:
 
 ## 📱 App Screenshots
 
-### 1. Authentication, Home, & Settings (Light & Dark Mode)
-| Login & Register | Home (Light Mode) | Home (Dark Mode) | Settings & Appearance |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/01_login.jpg" width="200" alt="Login Screen" /> | <img src="docs/screenshots/02_home_light.jpg" width="200" alt="Home Light" /> | <img src="docs/screenshots/03_home_dark.jpg" width="200" alt="Home Dark" /> | <img src="docs/screenshots/04_settings.jpg" width="200" alt="Settings Dialog" /> |
+### 1. Splash Screen, Authentication, Home, Project & Settings (Dark Mode)
+| Splash Screen | Login Screen | Register Screen | Home Screen | Project Screen | Settings & Appearance |
+| :---: | :---: | :---: | :---: || :---: | :---: |
+| <img src="docs/screenshots/" width="200" alt="Login Screen" /> | <img src="docs/screenshots/" width="200" alt="Home Light" /> | <img src="docs/screenshots/" width="200" alt="Home Dark" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> |
 
-### 2. Circuit Editor, Rotation, Truth Table, & Full Analog Mode
-| Digital Logic Editor | Component Rotation | Paginated Truth Table | Full Analog Mode & Warning |
+### 2. Splash Screen, Authentication, Home, Project & Settings (Dark Mode)
+| Splash Screen | Login Screen | Register Screen | Home Screen | Project Screen | Settings & Appearance |
+| :---: | :---: | :---: | :---: || :---: | :---: |
+| <img src="docs/screenshots/" width="200" alt="Login Screen" /> | <img src="docs/screenshots/" width="200" alt="Home Light" /> | <img src="docs/screenshots/" width="200" alt="Home Dark" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> |
+
+
+### 3. Circuit Editor, Rotation, Truth Table, & Full Analog Mode
+| Digital Logic Editor | Import & Export Screens | Paginated Truth Table | Full Analog Mode & Warning |
 | :---: | :---: | :---: | :---: |
 | <img src="docs/screenshots/05_editor_digital.jpg" width="200" alt="Digital Editor" /> | <img src="docs/screenshots/06_rotation.jpg" width="200" alt="Component Rotation" /> | <img src="docs/screenshots/07_truth_table.jpg" width="200" alt="Truth Table" /> | <img src="docs/screenshots/08_full_analog.jpg" width="200" alt="Full Analog Mode" /> |
 
