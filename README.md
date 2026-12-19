@@ -170,7 +170,7 @@ app/src/main/java/com/legendAhmed/logiclab/
 1. **Clone the repository:**
 
    ```
-   git clone https://github.com/your-username/logic-lab.git
+   git clone https://github.com/Ahmed1212344/Logiclab-project.git
    
    ```
 
