@@ -9,7 +9,7 @@ activityCompose = "1.8.0"
 kotlin = "2.2.10"
 composeBom = "2026.02.01"
 material3 = "1.5.0"
-navCompose = "2.10.1"
+navCompose = "2.10.2"
 foundation = "1.13.0"
 datastore = "1.1.7"
 
