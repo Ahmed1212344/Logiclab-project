@@ -11,7 +11,7 @@ composeBom = "2026.02.01"
 material3 = "1.5.0"
 navCompose = "2.10.1"
 foundation = "1.13.0"
-datastore = "1.1.7"
+datastore = "1.3.0"
 
 
 [libraries]
