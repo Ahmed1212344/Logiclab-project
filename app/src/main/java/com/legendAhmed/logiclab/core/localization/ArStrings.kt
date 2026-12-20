@@ -326,7 +326,7 @@ object ArStrings : AppStrings {
     override val termsSection3Title = "3. نطاق المحاكاة"
     override val termsSection3Body = "صُمم مختبر المنطق لدراسة المنطق الرقمي والتحليل العقدي للتيار المستمر. تأكد دائماً من التصميم الفيزيائي قبل تشغيل القطع الحقيقية."
     override val creditsBuiltWith = "مبني باستخدام Kotlin و Jetpack Compose"
-    override val creditsAuthors = "أحمد ويوسف"
+    override val creditsAuthors = "أحمد ليجيند"
     override val creditsRole = "المطورون"
     override val creditsDetails = "محلل دارات 74xx الرقمية، ومحرك التحليل العقدي المعدل، ولوحة الرسم التخطيطي، ومساحة العمل متعددة المستخدمين."
     override val creditsDept = "قسم علوم الحاسوب - MET"

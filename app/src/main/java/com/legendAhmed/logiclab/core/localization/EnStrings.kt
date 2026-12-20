@@ -326,7 +326,7 @@ object EnStrings : AppStrings {
     override val termsSection3Title = "3. Simulation Scope"
     override val termsSection3Body = "Logic Lab is built for studying digital logic and nodal DC analysis. Always verify physical hardware designs before powering real components."
     override val creditsBuiltWith = "Built with Kotlin & Jetpack Compose"
-    override val creditsAuthors = "Ahmed & Yousef"
+    override val creditsAuthors = "Ahmed Legend"
     override val creditsRole = "Developers"
     override val creditsDetails = "Digital 74xx IC logic solver, Modified Nodal Analysis engine, schematic canvas, and multi-user workspace."
     override val creditsDept = "Computer Science Department - MET"
