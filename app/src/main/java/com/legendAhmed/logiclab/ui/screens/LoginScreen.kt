@@ -55,10 +55,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateListOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.legendAhmed.logiclab.ui.viewmodel.LoginViewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -129,55 +128,39 @@ fun LoginScreen(
     onRequestMicrophonePermission: () -> Unit = {},
     onBackToSplash: () -> Unit,
     onContinueAsGuest: () -> Unit,
-    onAuthenticated: () -> Unit
+    onAuthenticated: () -> Unit,
+    loginViewModel: LoginViewModel = viewModel()
 ) {
     val s = LocalAppStrings.current
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val vmState by loginViewModel.uiState.collectAsStateWithLifecycle()
 
-    var isRegister by remember { mutableStateOf(false) }
-    var identifier by remember { mutableStateOf("") } // Username or Email on Login; Username on Register
-    var email by remember { mutableStateOf("") }
-    var password by remember { mutableStateOf("") }
-    var showPass by remember { mutableStateOf(false) }
-    var selectedRole by remember { mutableStateOf(UserRole.USER) }
-    var loginOrgKey by remember { mutableStateOf("") }
-
-    // Standard User optional Organization Enrollment
-    var enrollToOrg by remember { mutableStateOf(false) }
-    var enrollKey by remember { mutableStateOf("") }
-
-    // Email OTP verification state
-    var sentOtp by remember { mutableStateOf<String?>(null) }
-    var otpInput by remember { mutableStateOf("") }
-    var emailVerified by remember { mutableStateOf(false) }
-
-    // Organization registration state
-    var orgName by remember { mutableStateOf("") }
-    var orgDepartment by remember { mutableStateOf("") }
-    var orgContact by remember { mutableStateOf("") }
-    var accountCountText by remember { mutableStateOf("2") }
-    val memberRoles = remember { mutableStateListOf("Engineer", "Tester") }
-    var generatedOrgKey by remember { mutableStateOf(generateOrgKey()) }
-    var generatedEnrollKey by remember { mutableStateOf(generateEnrollKey()) }
-    var orgProvisionSummary by remember { mutableStateOf<OrgCreationSummary?>(null) }
-
-    var agreedToTerms by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    var showSettings by remember { mutableStateOf(false) }
-    var showTerms by remember { mutableStateOf(false) }
-    var showCredits by remember { mutableStateOf(false) }
-
-    fun syncRoleListCount(count: Int) {
-        val clamped = count.coerceIn(1, 20)
-        while (memberRoles.size < clamped) {
-            memberRoles.add("Role ${memberRoles.size + 1}")
-        }
-        while (memberRoles.size > clamped) {
-            memberRoles.removeAt(memberRoles.lastIndex)
-        }
-    }
+    val isRegister = vmState.isRegister
+    val identifier = vmState.identifier
+    val email = vmState.email
+    val password = vmState.password
+    val showPass = vmState.showPass
+    val selectedRole = vmState.selectedRole
+    val loginOrgKey = vmState.loginOrgKey
+    val enrollToOrg = vmState.enrollToOrg
+    val enrollKey = vmState.enrollKey
+    val sentOtp = vmState.sentOtp
+    val otpInput = vmState.otpInput
+    val emailVerified = vmState.emailVerified
+    val orgName = vmState.orgName
+    val orgDepartment = vmState.orgDepartment
+    val orgContact = vmState.orgContact
+    val accountCountText = vmState.accountCountText
+    val memberRoles = vmState.memberRoles
+    val generatedOrgKey = vmState.generatedOrgKey
+    val generatedEnrollKey = vmState.generatedEnrollKey
+    val orgProvisionSummary = vmState.orgProvisionSummary
+    val agreedToTerms = vmState.agreedToTerms
+    val error = vmState.error
+    val showSettings = vmState.showSettings
+    val showTerms = vmState.showTerms
+    val showCredits = vmState.showCredits
 
     BackHandler { onBackToSplash() }
 
@@ -253,7 +236,7 @@ fun LoginScreen(
                             .clip(fieldShape)
                             .background(pal.bg)
                             .border(1.dp, pal.border, fieldShape)
-                            .clickable { showSettings = true },
+                            .clickable { loginViewModel.setShowSettings(true) },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -323,7 +306,7 @@ fun LoginScreen(
                             .border(1.dp, if (picked) pal.primary else pal.border, fieldShape)
                             .selectable(
                                 selected = picked,
-                                onClick = { selectedRole = role; error = null },
+                                onClick = { loginViewModel.setSelectedRole(role) },
                                 role = SemanticsRole.RadioButton
                             )
                             .padding(horizontal = 8.dp, vertical = 10.dp)
@@ -358,7 +341,7 @@ fun LoginScreen(
             // Username (or Username/Email on Login)
             OutlinedTextField(
                 value = identifier,
-                onValueChange = { identifier = it; error = null },
+                onValueChange = { loginViewModel.setIdentifier(it) },
                 label = {
                     Text(
                         when {
@@ -383,13 +366,7 @@ fun LoginScreen(
                 ) {
                     OutlinedTextField(
                         value = email,
-                        onValueChange = {
-                            email = it
-                            emailVerified = false
-                            sentOtp = null
-                            otpInput = ""
-                            error = null
-                        },
+                        onValueChange = { loginViewModel.setEmail(it) },
                         label = { Text(s.emailAddress) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
@@ -405,13 +382,10 @@ fun LoginScreen(
                     Button(
                         onClick = {
                             if (!isValidEmail(email)) {
-                                error = s.enterValidEmailFirst
+                                loginViewModel.setError(s.enterValidEmailFirst)
                             } else {
                                 val code = generateOtpCode()
-                                sentOtp = code
-                                emailVerified = false
-                                otpInput = ""
-                                error = null
+                                loginViewModel.setSentOtp(code)
                                 Toast.makeText(ctx, s.otpSentToast(email.trim(), code), Toast.LENGTH_LONG).show()
                             }
                         },
@@ -448,7 +422,7 @@ fun LoginScreen(
                         ) {
                             OutlinedTextField(
                                 value = otpInput,
-                                onValueChange = { v -> otpInput = v.filter { it.isDigit() }.take(6); error = null },
+                                onValueChange = { loginViewModel.setOtpInput(it) },
                                 label = { Text(s.enterSixDigitOtp) },
                                 singleLine = true,
                                 shape = fieldShape,
@@ -458,11 +432,10 @@ fun LoginScreen(
                             Button(
                                 onClick = {
                                     if (otpInput == sentOtp) {
-                                        emailVerified = true
-                                        error = null
+                                        loginViewModel.setEmailVerified(true)
                                         Toast.makeText(ctx, s.emailVerifiedToast, Toast.LENGTH_SHORT).show()
                                     } else {
-                                        error = s.incorrectOtp
+                                        loginViewModel.setError(s.incorrectOtp)
                                     }
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
@@ -480,13 +453,13 @@ fun LoginScreen(
 
             OutlinedTextField(
                 value = password,
-                onValueChange = { password = it; error = null },
+                onValueChange = { loginViewModel.setPassword(it) },
                 label = { Text(s.passwordLabel) },
                 singleLine = true,
                 shape = fieldShape,
                 visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
                 trailingIcon = {
-                    TextButton(onClick = { showPass = !showPass }) {
+                    TextButton(onClick = { loginViewModel.toggleShowPass() }) {
                         Text(if (showPass) s.hide else s.show, color = pal.primary, fontSize = 12.sp)
                     }
                 },
@@ -498,7 +471,7 @@ fun LoginScreen(
                 Spacer(Modifier.height(12.dp))
                 OutlinedTextField(
                     value = loginOrgKey,
-                    onValueChange = { loginOrgKey = formatOrgKeyInput(it, 3); error = null },
+                    onValueChange = { loginViewModel.setLoginOrgKey(it) },
                     label = { Text(s.orgKeyLoginLabel) },
                     placeholder = { Text("XXXX-XXXX-XXXX", fontFamily = TechMonoFont) },
                     supportingText = { Text(s.orgKeyLoginHint, color = pal.sub, fontSize = 11.sp) },
@@ -525,19 +498,13 @@ fun LoginScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(fieldShape)
-                            .clickable {
-                                enrollToOrg = !enrollToOrg
-                                error = null
-                            }
+                            .clickable { loginViewModel.setEnrollToOrg(!enrollToOrg) }
                             .padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(
                             checked = enrollToOrg,
-                            onCheckedChange = {
-                                enrollToOrg = it
-                                error = null
-                            },
+                            onCheckedChange = { loginViewModel.setEnrollToOrg(it) },
                             colors = CheckboxDefaults.colors(checkedColor = pal.primary, uncheckedColor = pal.sub),
                             modifier = Modifier.testTag("enroll_to_org_checkbox")
                         )
@@ -561,7 +528,7 @@ fun LoginScreen(
                     AnimatedVisibility(visible = enrollToOrg) {
                         OutlinedTextField(
                             value = enrollKey,
-                            onValueChange = { enrollKey = formatOrgKeyInput(it, 2); error = null },
+                            onValueChange = { loginViewModel.setEnrollKey(it) },
                             label = { Text(s.enrollKeyLabel) },
                             placeholder = { Text("XXXX-XXXX", fontFamily = TechMonoFont) },
                             leadingIcon = { Icon(Icons.Default.Key, contentDescription = null, tint = pal.primary) },
@@ -593,7 +560,7 @@ fun LoginScreen(
 
                     OutlinedTextField(
                         value = orgName,
-                        onValueChange = { orgName = it; error = null },
+                        onValueChange = { loginViewModel.setOrgName(it) },
                         label = { Text(s.orgNameLabel) },
                         singleLine = true,
                         shape = fieldShape,
@@ -601,7 +568,7 @@ fun LoginScreen(
                     )
                     OutlinedTextField(
                         value = orgDepartment,
-                        onValueChange = { orgDepartment = it; error = null },
+                        onValueChange = { loginViewModel.setOrgDepartment(it) },
                         label = { Text(s.orgDepartmentLabel) },
                         singleLine = true,
                         shape = fieldShape,
@@ -609,7 +576,7 @@ fun LoginScreen(
                     )
                     OutlinedTextField(
                         value = orgContact,
-                        onValueChange = { orgContact = it; error = null },
+                        onValueChange = { loginViewModel.setOrgContact(it) },
                         label = { Text(s.orgContactLabel) },
                         singleLine = true,
                         shape = fieldShape,
@@ -635,7 +602,7 @@ fun LoginScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text(s.orgKeyTestLabel, color = pal.sub, fontSize = 11.sp)
                             }
-                            TextButton(onClick = { generatedOrgKey = generateOrgKey() }) {
+                            TextButton(onClick = { loginViewModel.regenerateOrgKey() }) {
                                 Text(s.newKeyBtn, color = pal.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
@@ -679,7 +646,7 @@ fun LoginScreen(
                                 Spacer(Modifier.width(6.dp))
                                 Text(s.enrollKeyGenLabel, color = pal.sub, fontSize = 11.sp)
                             }
-                            TextButton(onClick = { generatedEnrollKey = generateEnrollKey() }) {
+                            TextButton(onClick = { loginViewModel.regenerateEnrollKey() }) {
                                 Text(s.newKeyBtn, color = pal.primary, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
@@ -706,14 +673,7 @@ fun LoginScreen(
 
                     OutlinedTextField(
                         value = accountCountText,
-                        onValueChange = { raw ->
-                            val digits = raw.filter { it.isDigit() }.take(2)
-                            accountCountText = digits
-                            val count = digits.toIntOrNull()
-                            if (count != null && count in 1..20) {
-                                syncRoleListCount(count)
-                            }
-                        },
+                        onValueChange = { loginViewModel.setAccountCountInput(it) },
                         label = { Text(s.accountCountLabel) },
                         singleLine = true,
                         shape = fieldShape,
@@ -730,7 +690,7 @@ fun LoginScreen(
                     memberRoles.forEachIndexed { idx, roleVal ->
                         OutlinedTextField(
                             value = roleVal,
-                            onValueChange = { memberRoles[idx] = it },
+                            onValueChange = { loginViewModel.updateMemberRole(idx, it) },
                             label = { Text(s.empRoleLabel(idx + 1)) },
                             singleLine = true,
                             shape = fieldShape,
@@ -751,7 +711,7 @@ fun LoginScreen(
             ) {
                 Checkbox(
                     checked = agreedToTerms,
-                    onCheckedChange = { agreedToTerms = it; error = null },
+                    onCheckedChange = { loginViewModel.setAgreedToTerms(it) },
                     colors = CheckboxDefaults.colors(checkedColor = pal.primary, uncheckedColor = pal.sub)
                 )
                 Spacer(Modifier.width(4.dp))
@@ -759,7 +719,7 @@ fun LoginScreen(
                     s.agreePrefix,
                     color = pal.sub,
                     fontSize = 12.sp,
-                    modifier = Modifier.clickable { agreedToTerms = !agreedToTerms; error = null }
+                    modifier = Modifier.clickable { loginViewModel.setAgreedToTerms(!agreedToTerms) }
                 )
                 Text(
                     s.termsAndConditions,
@@ -767,7 +727,7 @@ fun LoginScreen(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     textDecoration = TextDecoration.Underline,
-                    modifier = Modifier.clickable { showTerms = true }
+                    modifier = Modifier.clickable { loginViewModel.setShowTerms(true) }
                 )
             }
 
@@ -781,12 +741,12 @@ fun LoginScreen(
             Button(
                 onClick = {
                     if (!agreedToTerms) {
-                        error = s.agreeTermsError
+                        loginViewModel.setError(s.agreeTermsError)
                         return@Button
                     }
                     if (isRegister) {
                         if (!emailVerified) {
-                            error = s.verifyOtpFirstError
+                            loginViewModel.setError(s.verifyOtpFirstError)
                             return@Button
                         }
                         if (selectedRole == UserRole.USER) {
@@ -802,15 +762,15 @@ fun LoginScreen(
                                 store.login(identifier, password, UserRole.USER, ar = s.isArabic)
                                 onAuthenticated()
                             } else {
-                                error = err
+                                loginViewModel.setError(err)
                             }
                         } else {
                             val count = accountCountText.toIntOrNull()?.coerceIn(1, 20)
                             if (count == null) {
-                                error = s.invalidAccountCountError
+                                loginViewModel.setError(s.invalidAccountCountError)
                                 return@Button
                             }
-                            syncRoleListCount(count)
+                            val finalRoles = loginViewModel.syncMemberRolesCount(count)
                             val (createdMembers, err) = store.registerOrganization(
                                 ownerUsername = identifier,
                                 ownerEmail = email,
@@ -818,7 +778,7 @@ fun LoginScreen(
                                 orgName = orgName,
                                 orgDepartment = orgDepartment,
                                 orgContact = orgContact,
-                                memberRoles = memberRoles.toList(),
+                                memberRoles = finalRoles,
                                 orgKey = generatedOrgKey,
                                 enrollKey = generatedEnrollKey,
                                 ar = s.isArabic
@@ -831,19 +791,21 @@ fun LoginScreen(
                                     orgKey = generatedOrgKey,
                                     ar = s.isArabic
                                 )
-                                orgProvisionSummary = OrgCreationSummary(
-                                    orgKey = generatedOrgKey,
-                                    enrollKey = generatedEnrollKey,
-                                    members = createdMembers
+                                loginViewModel.setOrgProvisionSummary(
+                                    OrgCreationSummary(
+                                        orgKey = generatedOrgKey,
+                                        enrollKey = generatedEnrollKey,
+                                        members = createdMembers
+                                    )
                                 )
                             } else {
-                                error = err
+                                loginViewModel.setError(err)
                             }
                         }
                     } else {
                         when (val res = store.login(identifier, password, selectedRole, orgKey = loginOrgKey, ar = s.isArabic)) {
                             is LoginResult.Success -> onAuthenticated()
-                            is LoginResult.Error -> error = res.message
+                            is LoginResult.Error -> loginViewModel.setError(res.message)
                         }
                     }
                 },
@@ -883,7 +845,7 @@ fun LoginScreen(
 
             Spacer(Modifier.height(6.dp))
 
-            TextButton(onClick = { isRegister = !isRegister; error = null }) {
+            TextButton(onClick = { loginViewModel.toggleRegisterMode() }) {
                 Text(
                     if (isRegister) s.alreadyHaveAccount else s.newHereCreateAccount,
                     color = pal.primary,
@@ -897,7 +859,7 @@ fun LoginScreen(
                 fontSize = 12.sp,
                 textDecoration = TextDecoration.Underline,
                 modifier = Modifier
-                    .clickable { showCredits = true }
+                    .clickable { loginViewModel.setShowCredits(true) }
                     .padding(4.dp)
             )
         }
@@ -906,7 +868,7 @@ fun LoginScreen(
     orgProvisionSummary?.let { summary ->
         AlertDialog(
             onDismissRequest = {
-                orgProvisionSummary = null
+                loginViewModel.setOrgProvisionSummary(null)
                 onAuthenticated()
             },
             containerColor = pal.card,
@@ -982,7 +944,7 @@ fun LoginScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    orgProvisionSummary = null
+                    loginViewModel.setOrgProvisionSummary(null)
                     onAuthenticated()
                 }) {
                     Text(s.continueBtn, color = pal.primary, fontWeight = FontWeight.Bold)
@@ -1023,14 +985,14 @@ fun LoginScreen(
             onRequestMicrophonePermission = onRequestMicrophonePermission,
             onOpenOrganizationPanel = {},
             onSwitchUser = {},
-            onSignIn = { showSettings = false },
-            onOpenTerms = { showTerms = true },
-            onOpenCredits = { showCredits = true },
-            onLogout = { showSettings = false },
-            onClose = { showSettings = false }
+            onSignIn = { loginViewModel.setShowSettings(false) },
+            onOpenTerms = { loginViewModel.setShowTerms(true) },
+            onOpenCredits = { loginViewModel.setShowCredits(true) },
+            onLogout = { loginViewModel.setShowSettings(false) },
+            onClose = { loginViewModel.setShowSettings(false) }
         )
     }
 
-    if (showTerms) TermsDialog(pal) { showTerms = false }
-    if (showCredits) CreditsDialog(pal) { showCredits = false }
+    if (showTerms) TermsDialog(pal) { loginViewModel.setShowTerms(false) }
+    if (showCredits) CreditsDialog(pal) { loginViewModel.setShowCredits(false) }
 }

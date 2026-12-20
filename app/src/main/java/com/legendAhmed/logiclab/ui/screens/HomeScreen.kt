@@ -34,26 +34,33 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.legendAhmed.logiclab.ui.viewmodel.DeletedProjectSnapshot
+import com.legendAhmed.logiclab.ui.viewmodel.HomeViewModel
+import com.legendAhmed.logiclab.ui.viewmodel.PendingFileAction
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,12 +110,6 @@ import com.legendAhmed.logiclab.ui.theme.OnlineGreen
 import com.legendAhmed.logiclab.ui.theme.Pal
 import com.legendAhmed.logiclab.ui.theme.TechMonoFont
 
-private data class DeletedProjectSnapshot(
-    val name: String,
-    val data: String,
-    val isPublic: Boolean
-)
-
 /**
  * Main workspace hub showing saved projects, categorized Learn templates, teams, and user settings.
  */
@@ -125,6 +126,7 @@ fun HomeScreen(
     showGrid: Boolean,
     followSystem: Boolean,
     selectedLanguage: AppLanguage,
+    homeTab: Int = app.tab,
     isGuest: Boolean = false,
     initialChooserOpen: Boolean = false,
     fileSaveAuthorized: Boolean = false,
@@ -132,7 +134,20 @@ fun HomeScreen(
     notifPermissionGranted: Boolean = true,
     cameraPermissionGranted: Boolean = false,
     micPermissionGranted: Boolean = false,
+    authorizedFileAction: PendingFileAction? = null,
+    onConsumeAuthorizedFileAction: () -> Unit = {},
     onConsumedInitialChooser: () -> Unit = {},
+    onSelectHomeTab: (Int) -> Unit = { app.tab = it },
+    onOpenProjectInEditor: (name: String, data: String) -> Unit = { n, d ->
+        circuit.load(d)
+        history.clear()
+        app.name = n
+        app.screen = "editor"
+    },
+    onEnterEditorAfterCreate: (name: String) -> Unit = { n ->
+        app.name = n
+        app.screen = "editor"
+    },
     onTheme: () -> Unit,
     onToggleGrid: (Boolean) -> Unit,
     onToggleFollowSystem: (Boolean) -> Unit,
@@ -147,24 +162,27 @@ fun HomeScreen(
     onRequestCameraPermission: () -> Unit = {},
     onRequestMicrophonePermission: () -> Unit = {},
     onPermissionsChanged: () -> Unit = {},
-    onRequireFileSaveAuth: (onAuthorized: () -> Unit) -> Unit = { it() },
+    onRequireFileSaveAuth: (PendingFileAction) -> Unit = {},
     onSwitchUser: (String) -> Unit,
     onSwitchToLogin: () -> Unit,
     onRequireLogin: () -> Unit = onSwitchToLogin,
     onLogout: () -> Unit,
-    onDeleteAccount: () -> Unit = {}
+    onDeleteAccount: () -> Unit = {},
+    homeViewModel: HomeViewModel = viewModel()
 ) {
     val s = LocalAppStrings.current
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    var version by remember { mutableStateOf(0) }
+    val vmState by homeViewModel.uiState.collectAsStateWithLifecycle()
+
+    val version = vmState.version
     val activeUserName = store.currentUser() ?: if (isGuest) "guest" else "User"
 
     LaunchedEffect(activeUserName, isGuest) {
         if (!isGuest) {
             store.ensureWelcomeNotification()
         }
-        version++
+        homeViewModel.bumpVersion()
     }
 
     val names = remember(version, activeUserName, storageMode, externalFolderName) { store.names() }
@@ -176,35 +194,137 @@ fun HomeScreen(
     val unreadNotifs = remember(version, activeUserName, isGuest) { if (isGuest) 0 else store.unreadNotificationCount(username) }
     val notifications = remember(version, activeUserName, isGuest) { if (isGuest) emptyList() else store.notificationsForUser(username) }
 
-    var chooser by remember { mutableStateOf(false) }
+    val chooser = vmState.chooser
     LaunchedEffect(initialChooserOpen) {
         if (initialChooserOpen) {
-            chooser = true
+            homeViewModel.setChooserOpen(true)
             onConsumedInitialChooser()
         }
     }
-    var nameStep by remember { mutableStateOf(false) }
-    var templateKey by remember { mutableStateOf<String?>(null) }
-    var pickedMode by remember { mutableStateOf(Mode.NORMAL) }
-    var importedData by remember { mutableStateOf<String?>(null) }
-    var importedDefaultName by remember { mutableStateOf("") }
-    var selectedLearnCategory by remember { mutableStateOf(LessonCategory.ALL) }
+    val nameStep = vmState.nameStep
+    val templateKey = vmState.templateKey
+    val pickedMode = vmState.pickedMode
+    val importedData = vmState.importedData
+    val importedDefaultName = vmState.importedDefaultName
+    val selectedLearnCategory = vmState.selectedLearnCategory
+    val searchQuery = vmState.searchQuery
+    val copySourceProject = vmState.copySourceProject
 
-    var showSettings by remember { mutableStateOf(false) }
-    var showAvatarPicker by remember { mutableStateOf(false) }
-    var showNotifications by remember { mutableStateOf(false) }
-    var showOrgPanel by remember { mutableStateOf(false) }
-    var showSwitchUser by remember { mutableStateOf(false) }
-    var showTerms by remember { mutableStateOf(false) }
-    var showCredits by remember { mutableStateOf(false) }
-    var showImportDialog by remember { mutableStateOf(false) }
-    var deletedSnapshot by remember { mutableStateOf<DeletedProjectSnapshot?>(null) }
+    val showSettings = vmState.showSettings
+    val showAvatarPicker = vmState.showAvatarPicker
+    val showNotifications = vmState.showNotifications
+    val showOrgPanel = vmState.showOrgPanel
+    val showSwitchUser = vmState.showSwitchUser
+    val showTerms = vmState.showTerms
+    val showCredits = vmState.showCredits
+    val showImportDialog = vmState.showImportDialog
+    val deletedSnapshot = vmState.deletedSnapshot
+
+    fun suggestCopyName(baseName: String): String {
+        val candidate = "$baseName Copy"
+        if (names.none { it.equals(candidate, ignoreCase = true) }) return candidate
+        var index = 2
+        while (true) {
+            val numbered = "$baseName Copy $index"
+            if (names.none { it.equals(numbered, ignoreCase = true) }) return numbered
+            index++
+        }
+    }
 
     fun open(name: String, data: String) {
-        circuit.load(data)
+        onOpenProjectInEditor(name, data)
+    }
+
+    fun executeCreateProject(targetName: String, allowSave: Boolean) {
+        val pendingImport = vmState.importedData
+        val pendingTemplate = vmState.templateKey
+        val pendingMode = vmState.pickedMode
+        circuit.clearAll()
+        if (pendingImport != null) {
+            circuit.load(pendingImport)
+        } else {
+            circuit.mode1 = pendingMode
+            pendingTemplate?.let { buildDemo(circuit, it) }
+        }
         history.clear()
-        app.name = name
-        app.screen = "editor"
+        val finalName = if (allowSave && store.save(targetName, circuit.serialize())) {
+            store.recordOrgUserActivity(
+                actorUsername = username,
+                title = "Created Project",
+                detail = "Created circuit '$targetName'.",
+                type = NotificationType.SYSTEM
+            )
+            targetName
+        } else {
+            if (allowSave) {
+                Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+            }
+            ""
+        }
+        homeViewModel.finishPendingCreate()
+        onEnterEditorAfterCreate(finalName)
+    }
+
+    fun executeCopyProject(origName: String, origData: String, newName: String) {
+        if (!perms.canSaveProject || !perms.canEditCircuit) {
+            Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+            homeViewModel.clearCopyProject()
+        } else if (store.save(newName, origData)) {
+            store.recordOrgUserActivity(
+                actorUsername = username,
+                title = "Copied Project",
+                detail = "Duplicated '$origName' as '$newName'.",
+                type = NotificationType.SYSTEM
+            )
+            homeViewModel.bumpVersion()
+            homeViewModel.clearCopyProject()
+            Toast.makeText(ctx, s.copiedProjectToast(newName), Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+            homeViewModel.clearCopyProject()
+        }
+    }
+
+    fun executeRestoreDeleted(snap: DeletedProjectSnapshot) {
+        if (store.save(snap.name, snap.data)) {
+            if (!isGuest) {
+                store.setProjectPublic(snap.name, snap.isPublic)
+                store.recordOrgUserActivity(
+                    actorUsername = username,
+                    title = "Restored Project",
+                    detail = "Restored deleted circuit '${snap.name}'.",
+                    type = NotificationType.SYSTEM
+                )
+            }
+            homeViewModel.setDeletedSnapshot(null)
+            homeViewModel.bumpVersion()
+            Toast.makeText(ctx, s.restoredToast(snap.name), Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(authorizedFileAction) {
+        when (authorizedFileAction) {
+            PendingFileAction.HOME_CREATE_PROJECT -> {
+                onConsumeAuthorizedFileAction()
+                val targetName = vmState.pendingCreateName.ifBlank { "${s.untitledPrefix} ${names.size + 1}" }
+                executeCreateProject(targetName, allowSave = true)
+            }
+            PendingFileAction.HOME_COPY_PROJECT -> {
+                onConsumeAuthorizedFileAction()
+                val src = vmState.copySourceProject
+                val newName = vmState.pendingCopyNewName
+                if (src != null && newName.isNotBlank()) {
+                    executeCopyProject(src.first, src.second, newName)
+                }
+            }
+            PendingFileAction.HOME_RESTORE_DELETED -> {
+                onConsumeAuthorizedFileAction()
+                vmState.deletedSnapshot?.let { executeRestoreDeleted(it) }
+            }
+            else -> {}
+        }
     }
 
     val localImportLauncher = rememberLauncherForActivityResult(
@@ -219,11 +339,7 @@ fun HomeScreen(
             return@rememberLauncherForActivityResult
         }
         val rawName = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Imported"
-        importedData = text
-        importedDefaultName = rawName.take(28).ifBlank { "Imported" }
-        templateKey = null
-        showImportDialog = false
-        nameStep = true
+        homeViewModel.startNewFromImport(text!!, rawName.take(28).ifBlank { "Imported" })
     }
 
     Box(Modifier.fillMaxSize().background(pal.bg)) {
@@ -258,7 +374,7 @@ fun HomeScreen(
                                     .clip(controlShape)
                                     .background(pal.card)
                                     .border(1.dp, pal.border, controlShape)
-                                    .clickable { showNotifications = true }
+                                    .clickable { homeViewModel.setShowNotifications(true) }
                                     .testTag("notifications_bell_button"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -296,7 +412,7 @@ fun HomeScreen(
                                 avatarPhotoPath = userAcct?.avatarPhotoPath,
                                 pal = pal,
                                 modifier = Modifier.widthIn(max = 205.dp),
-                                onClick = { showSettings = true }
+                                onClick = { homeViewModel.setShowSettings(true) }
                             )
                         } else {
                             Row(
@@ -318,7 +434,7 @@ fun HomeScreen(
                                         .clip(controlShape)
                                         .background(pal.card)
                                         .border(1.dp, pal.border, controlShape)
-                                        .clickable { showSettings = true }
+                                        .clickable { homeViewModel.setShowSettings(true) }
                                         .testTag("header_settings_button"),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -344,7 +460,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         homeTabs.forEachIndexed { i, (tagKey, label) ->
-                            val selected = app.tab == i
+                            val selected = homeTab == i
                             Text(
                                 label,
                                 fontSize = 13.sp,
@@ -359,7 +475,7 @@ fun HomeScreen(
                                             Toast.makeText(ctx, s.signInTeamsToast, Toast.LENGTH_SHORT).show()
                                             onRequireLogin()
                                         } else {
-                                            app.tab = i
+                                            onSelectHomeTab(i)
                                         }
                                     }
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -402,16 +518,101 @@ fun HomeScreen(
                             )
                         }
                     }
+                    if (homeTab == 0 || homeTab == 1) {
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { homeViewModel.setSearchQuery(it) },
+                            placeholder = {
+                                Text(s.searchProjectsAndTemplatesHint, color = pal.sub, fontSize = 13.sp)
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Search,
+                                    contentDescription = null,
+                                    tint = pal.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { homeViewModel.setSearchQuery("") },
+                                        modifier = Modifier.testTag("home_search_clear_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = s.clearSearchDesc,
+                                            tint = pal.sub,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = controlShape,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = pal.card,
+                                unfocusedContainerColor = pal.card,
+                                focusedBorderColor = pal.primary,
+                                unfocusedBorderColor = pal.border,
+                                focusedTextColor = pal.ink,
+                                unfocusedTextColor = pal.ink,
+                                cursorColor = pal.primary
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("home_search_input")
+                        )
+                    }
                 }
                 HorizontalDivider(thickness = 1.dp, color = pal.border)
             }
 
-            if (app.tab == 0) {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 130.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    items(names, key = { it }) { n ->
+            if (homeTab == 0) {
+                val trimmedQuery = searchQuery.trim()
+                val filteredNames = remember(names, trimmedQuery, version, activeUserName, storageMode, s) {
+                    if (trimmedQuery.isEmpty()) names
+                    else names.filter { n ->
+                        if (n.contains(trimmedQuery, ignoreCase = true)) true
+                        else {
+                            val data = store.read(n)
+                            val modeName = if (data.lines().any { it == "M|FULL" }) s.modeFull else s.modeNormal
+                            modeName.contains(trimmedQuery, ignoreCase = true)
+                        }
+                    }
+                }
+                if (filteredNames.isEmpty() && trimmedQuery.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = null,
+                            tint = pal.sub,
+                            modifier = Modifier.size(36.dp)
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(s.noSearchResults(trimmedQuery), color = pal.sub, fontSize = 13.5.sp)
+                        Spacer(Modifier.height(10.dp))
+                        OutlinedButton(
+                            onClick = { homeViewModel.setSearchQuery("") },
+                            border = BorderStroke(1.dp, pal.primary),
+                            shape = controlShape
+                        ) {
+                            Text(s.clearSearchBtn, color = pal.primary, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 130.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        items(filteredNames, key = { it }) { n ->
                         val data = remember(n, version, activeUserName, storageMode) { store.read(n) }
                         val isPublic = remember(n, version, activeUserName, isGuest) {
                             if (isGuest) false else store.isProjectPublic(n, username)
@@ -472,7 +673,7 @@ fun HomeScreen(
                                                 onRequireLogin()
                                             } else {
                                                 store.setProjectPublic(n, !isPublic)
-                                                version++
+                                                homeViewModel.bumpVersion()
                                                 Toast.makeText(
                                                     ctx,
                                                     if (!isPublic) s.markedPublicToast(n) else s.markedPrivateToast(n),
@@ -499,6 +700,27 @@ fun HomeScreen(
                                     )
                                 }
                             }
+                            IconButton(
+                                onClick = {
+                                    if (!perms.canCreateProject) {
+                                        Toast.makeText(ctx, s.permDisabledCreate, Toast.LENGTH_SHORT).show()
+                                    } else if (!perms.canSaveProject || !perms.canEditCircuit) {
+                                        Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+                                    } else if (isFullMode && !perms.canUseFullMode) {
+                                        Toast.makeText(ctx, s.permDisabledFull, Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        homeViewModel.startCopyProject(n, data)
+                                    }
+                                },
+                                modifier = Modifier.testTag("copy_project_$n")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentCopy,
+                                    contentDescription = s.copyProjectDesc,
+                                    tint = pal.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             Text(
                                 if (perms.canDeleteProject) s.delete else s.locked,
                                 color = if (perms.canDeleteProject) pal.sub else Danger.copy(alpha = 0.7f),
@@ -507,9 +729,9 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .clickable {
                                         if (perms.canDeleteProject) {
-                                            deletedSnapshot = DeletedProjectSnapshot(n, data, isPublic)
+                                            homeViewModel.setDeletedSnapshot(DeletedProjectSnapshot(n, data, isPublic))
                                             store.delete(n)
-                                            version++
+                                            homeViewModel.bumpVersion()
                                         } else {
                                             Toast.makeText(ctx, s.permDisabledDelete, Toast.LENGTH_SHORT).show()
                                         }
@@ -519,10 +741,20 @@ fun HomeScreen(
                         }
                     }
                 }
-            } else if (app.tab == 1) {
-                val filteredLessons = remember(selectedLearnCategory) {
-                    if (selectedLearnCategory == LessonCategory.ALL) lessons
-                    else lessons.filter { it.category == selectedLearnCategory }
+                }
+            } else if (homeTab == 1) {
+                val trimmedQuery = searchQuery.trim()
+                val filteredLessons = remember(selectedLearnCategory, trimmedQuery, s) {
+                    lessons.filter { lesson ->
+                        val matchesCat = selectedLearnCategory == LessonCategory.ALL || lesson.category == selectedLearnCategory
+                        if (!matchesCat) false
+                        else if (trimmedQuery.isEmpty()) true
+                        else lesson.name.contains(trimmedQuery, ignoreCase = true) ||
+                            lesson.localizedName(s).contains(trimmedQuery, ignoreCase = true) ||
+                            lesson.idea.contains(trimmedQuery, ignoreCase = true) ||
+                            lesson.localizedIdea(s).contains(trimmedQuery, ignoreCase = true) ||
+                            lesson.key.contains(trimmedQuery, ignoreCase = true)
+                    }
                 }
                 Column(Modifier.fillMaxSize()) {
                     Row(
@@ -539,16 +771,43 @@ fun HomeScreen(
                                 pal = pal,
                                 modifier = Modifier.testTag("learn_category_${cat.name.lowercase()}")
                             ) {
-                                selectedLearnCategory = cat
+                                homeViewModel.setLearnCategory(cat)
                             }
                         }
                     }
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(filteredLessons, key = { it.key }) { l ->
+                    if (filteredLessons.isEmpty() && trimmedQuery.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = null,
+                                tint = pal.sub,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(s.noSearchResults(trimmedQuery), color = pal.sub, fontSize = 13.5.sp)
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = { homeViewModel.setSearchQuery("") },
+                                border = BorderStroke(1.dp, pal.primary),
+                                shape = controlShape
+                            ) {
+                                Text(s.clearSearchBtn, color = pal.primary, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(filteredLessons, key = { it.key }) { l ->
                             Column(
                                 Modifier
                                     .fillMaxWidth()
@@ -617,13 +876,14 @@ fun HomeScreen(
                             }
                         }
                     }
+                    }
                 }
             } else {
                 TeamsTabContent(
                     store = store,
                     username = username,
                     pal = pal,
-                    onTeamChanged = { version++ },
+                    onTeamChanged = { homeViewModel.bumpVersion() },
                     onPermissionsChanged = onPermissionsChanged,
                     onOpenTeamProject = { proj ->
                         if (proj.ownerUsername.equals(username, ignoreCase = true)) {
@@ -643,7 +903,7 @@ fun HomeScreen(
 
         // Undo Delete Project floating banner
         deletedSnapshot?.let { snap ->
-            if (app.tab == 0) {
+            if (homeTab == 0) {
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -669,28 +929,10 @@ fun HomeScreen(
                                 Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
                                 return@TextButton
                             }
-                            val doRestore = {
-                                if (store.save(snap.name, snap.data)) {
-                                    if (!isGuest) {
-                                        store.setProjectPublic(snap.name, snap.isPublic)
-                                        store.recordOrgUserActivity(
-                                            actorUsername = username,
-                                            title = "Restored Project",
-                                            detail = "Restored deleted circuit '${snap.name}'.",
-                                            type = NotificationType.SYSTEM
-                                        )
-                                    }
-                                    deletedSnapshot = null
-                                    version++
-                                    Toast.makeText(ctx, s.restoredToast(snap.name), Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
-                                }
-                            }
                             if (store.canSaveForCurrentMode()) {
-                                doRestore()
+                                executeRestoreDeleted(snap)
                             } else {
-                                onRequireFileSaveAuth { doRestore() }
+                                onRequireFileSaveAuth(PendingFileAction.HOME_RESTORE_DELETED)
                             }
                         },
                         modifier = Modifier.testTag("undo_delete_project_button")
@@ -700,7 +942,7 @@ fun HomeScreen(
                         Text(s.undoUpper, color = pal.primary, fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                     }
                     IconButton(
-                        onClick = { deletedSnapshot = null },
+                        onClick = { homeViewModel.setDeletedSnapshot(null) },
                         modifier = Modifier.size(28.dp)
                     ) {
                         Icon(Icons.Default.Close, contentDescription = s.close, tint = pal.sub, modifier = Modifier.size(16.dp))
@@ -709,7 +951,7 @@ fun HomeScreen(
             }
         }
 
-        if (app.tab == 0) {
+        if (homeTab == 0) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
@@ -719,7 +961,7 @@ fun HomeScreen(
                     .background(pal.primary)
                     .clickable {
                         if (perms.canCreateProject) {
-                            chooser = true
+                            homeViewModel.setChooserOpen(true)
                         } else {
                             Toast.makeText(ctx, s.permDisabledCreate, Toast.LENGTH_SHORT).show()
                         }
@@ -742,26 +984,22 @@ fun HomeScreen(
         }
     }
 
-    BackHandler(enabled = chooser) { chooser = false }
+    BackHandler(enabled = chooser) { homeViewModel.setChooserOpen(false) }
     if (chooser) {
         NewProjectScreen(
             pal = pal,
             canUseFullMode = perms.canUseFullMode,
             canImport = perms.canImport,
-            onBack = { chooser = false },
+            onBack = { homeViewModel.setChooserOpen(false) },
             onImportClick = {
                 if (perms.canImport) {
-                    showImportDialog = true
+                    homeViewModel.setShowImportDialog(true)
                 } else {
                     Toast.makeText(ctx, s.permDisabledImport, Toast.LENGTH_SHORT).show()
                 }
             },
             onPick = { key, mode ->
-                importedData = null
-                importedDefaultName = ""
-                templateKey = key
-                pickedMode = mode
-                nameStep = true
+                homeViewModel.startNewFromTemplate(key, mode)
             }
         )
     }
@@ -774,18 +1012,14 @@ fun HomeScreen(
                 if (data == null) {
                     s.noCircuitForKey(key)
                 } else {
-                    importedData = data
-                    importedDefaultName = "Shared $key"
-                    templateKey = null
-                    showImportDialog = false
-                    nameStep = true
+                    homeViewModel.startNewFromImport(data, "Shared $key")
                     null
                 }
             },
             onImportFromLocal = {
                 localImportLauncher.launch(arrayOf("*/*"))
             },
-            onDismiss = { showImportDialog = false }
+            onDismiss = { homeViewModel.setShowImportDialog(false) }
         )
     }
 
@@ -793,50 +1027,37 @@ fun HomeScreen(
         val tpl = lessons.firstOrNull { it.key == templateKey }
         val initial = if (importedData != null) importedDefaultName else (tpl?.localizedName(s) ?: "")
         NameDialog(s.projectNameTitle, initial, pal, {
-            nameStep = false
-            importedData = null
+            homeViewModel.dismissNameStep()
         }) { n ->
             val name = n.ifBlank { "${s.untitledPrefix} ${names.size + 1}" }
-            val pendingImport = importedData
-            val pendingTemplate = templateKey
-            val pendingMode = pickedMode
-            val openWorkspace: (Boolean) -> Unit = { allowSave ->
-                nameStep = false
-                chooser = false
-                circuit.clearAll()
-                if (pendingImport != null) {
-                    circuit.load(pendingImport)
-                    importedData = null
-                } else {
-                    circuit.mode1 = pendingMode
-                    pendingTemplate?.let { buildDemo(circuit, it) }
-                }
-                history.clear()
-                if (allowSave && store.save(name, circuit.serialize())) {
-                    app.name = name
-                    store.recordOrgUserActivity(
-                        actorUsername = username,
-                        title = "Created Project",
-                        detail = "Created circuit '$name'.",
-                        type = NotificationType.SYSTEM
-                    )
-                    version++
-                } else {
-                    app.name = ""
-                    if (allowSave) {
-                        Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
-                    }
-                }
-                app.screen = "editor"
-            }
             if (!perms.canSaveProject || !perms.canEditCircuit) {
                 Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
-                openWorkspace(false)
+                executeCreateProject(name, allowSave = false)
             } else if (store.canSaveForCurrentMode()) {
-                openWorkspace(true)
+                executeCreateProject(name, allowSave = true)
             } else {
-                nameStep = false
-                onRequireFileSaveAuth { openWorkspace(true) }
+                homeViewModel.preparePendingCreate(name, closeDialogsNow = true)
+                onRequireFileSaveAuth(PendingFileAction.HOME_CREATE_PROJECT)
+            }
+        }
+    }
+
+    if (copySourceProject != null && vmState.pendingCopyNewName.isBlank()) {
+        val (origName, origData) = copySourceProject
+        val defaultCopyName = remember(origName, names) { suggestCopyName(origName) }
+        NameDialog(s.copyProjectDialogTitle, defaultCopyName, pal, {
+            homeViewModel.clearCopyProject()
+        }) { entered ->
+            val newName = entered.trim().ifBlank { defaultCopyName }
+            if (names.any { it.equals(newName, ignoreCase = true) }) {
+                Toast.makeText(ctx, s.projectAlreadyExistsToast(newName), Toast.LENGTH_SHORT).show()
+                return@NameDialog
+            }
+            if (store.canSaveForCurrentMode()) {
+                executeCopyProject(origName, origData, newName)
+            } else {
+                homeViewModel.preparePendingCopy(newName, hideDialog = true)
+                onRequireFileSaveAuth(PendingFileAction.HOME_COPY_PROJECT)
             }
         }
     }
@@ -866,45 +1087,45 @@ fun HomeScreen(
             onSelectPalette = onSelectPalette,
             onSelectStorageMode = { mode ->
                 onSelectStorageMode(mode)
-                version++
+                homeViewModel.bumpVersion()
             },
             onPickExternalFolder = onPickExternalFolder,
             onAuthorizeFileAccess = onAuthorizeFileAccess,
             onRevokeFileAccess = {
                 onRevokeFileAccess()
-                version++
+                homeViewModel.bumpVersion()
             },
             onRequestNotificationPermission = onRequestNotificationPermission,
             onRequestCameraPermission = onRequestCameraPermission,
             onRequestMicrophonePermission = onRequestMicrophonePermission,
             onOpenAvatarPicker = {
-                showSettings = false
-                showAvatarPicker = true
+                homeViewModel.setShowSettings(false)
+                homeViewModel.setShowAvatarPicker(true)
             },
             onOpenOrganizationPanel = {
-                showSettings = false
-                showOrgPanel = true
+                homeViewModel.setShowSettings(false)
+                homeViewModel.setShowOrgPanel(true)
             },
             onSwitchUser = {
-                showSettings = false
-                showSwitchUser = true
+                homeViewModel.setShowSettings(false)
+                homeViewModel.setShowSwitchUser(true)
             },
             onSignIn = {
-                showSettings = false
+                homeViewModel.setShowSettings(false)
                 onRequireLogin()
             },
-            onOpenTerms = { showTerms = true },
-            onOpenCredits = { showCredits = true },
+            onOpenTerms = { homeViewModel.setShowTerms(true) },
+            onOpenCredits = { homeViewModel.setShowCredits(true) },
             onLogout = {
-                showSettings = false
+                homeViewModel.setShowSettings(false)
                 store.logout()
                 onLogout()
             },
             onDeleteAccount = {
-                showSettings = false
+                homeViewModel.setShowSettings(false)
                 onDeleteAccount()
             },
-            onClose = { showSettings = false }
+            onClose = { homeViewModel.setShowSettings(false) }
         )
     }
 
@@ -917,17 +1138,17 @@ fun HomeScreen(
             pal = pal,
             onSelectIcon = { icon ->
                 store.updateProfileAvatar(username, icon = icon, clearPhoto = true)
-                version++
+                homeViewModel.bumpVersion()
             },
             onPickPhoto = { uri ->
                 store.updateProfileAvatar(username, photoUri = uri)
-                version++
+                homeViewModel.bumpVersion()
             },
             onResetPhoto = {
                 store.updateProfileAvatar(username, clearPhoto = true)
-                version++
+                homeViewModel.bumpVersion()
             },
-            onClose = { showAvatarPicker = false }
+            onClose = { homeViewModel.setShowAvatarPicker(false) }
         )
     }
 
@@ -939,16 +1160,16 @@ fun HomeScreen(
             onRequestNotificationPermission = onRequestNotificationPermission,
             onMarkAllRead = {
                 store.markAllNotificationsRead(username)
-                version++
+                homeViewModel.bumpVersion()
             },
             onClearAll = {
                 store.clearNotifications(username)
-                version++
+                homeViewModel.bumpVersion()
             },
             onClose = {
                 store.markAllNotificationsRead(username)
-                version++
-                showNotifications = false
+                homeViewModel.bumpVersion()
+                homeViewModel.setShowNotifications(false)
             }
         )
     }
@@ -959,15 +1180,15 @@ fun HomeScreen(
             currentUsername = username,
             pal = pal,
             onSwitchAccount = { target ->
-                showSwitchUser = false
+                homeViewModel.setShowSwitchUser(false)
                 onSwitchUser(target)
-                version++
+                homeViewModel.bumpVersion()
             },
             onSignInAnother = {
-                showSwitchUser = false
+                homeViewModel.setShowSwitchUser(false)
                 onSwitchToLogin()
             },
-            onClose = { showSwitchUser = false }
+            onClose = { homeViewModel.setShowSwitchUser(false) }
         )
     }
 
@@ -980,11 +1201,11 @@ fun HomeScreen(
                 clipboard.setText(AnnotatedString(k))
                 Toast.makeText(ctx, s.copiedOrgKeyToast, Toast.LENGTH_SHORT).show()
             },
-            onMembersUpdated = { version++ },
-            onClose = { showOrgPanel = false }
+            onMembersUpdated = { homeViewModel.bumpVersion() },
+            onClose = { homeViewModel.setShowOrgPanel(false) }
         )
     }
 
-    if (showTerms) TermsDialog(pal) { showTerms = false }
-    if (showCredits) CreditsDialog(pal) { showCredits = false }
+    if (showTerms) TermsDialog(pal) { homeViewModel.setShowTerms(false) }
+    if (showCredits) CreditsDialog(pal) { homeViewModel.setShowCredits(false) }
 }

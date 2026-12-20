@@ -29,6 +29,8 @@ object ArStrings : AppStrings {
     override val settingsDesc = "الإعدادات"
     override val notificationsDesc = "الإشعارات"
     override val backDesc = "رجوع"
+    override val showTopHeaderDesc = "إظهار الشريط العلوي"
+    override val hideTopHeaderDesc = "إخفاء الشريط العلوي"
 
     override val skip = "تخطي"
     override val workbenchTag = "بيئة العمل"
@@ -149,6 +151,14 @@ object ArStrings : AppStrings {
     override val invalidCircuitFile = "ملف دائرة غير صالح"
     override val importedCircuitToast = "تم استيراد الدائرة"
     override val copiedOrgKeyToast = "تم نسخ مفتاح المؤسسة"
+    override val searchProjectsAndTemplatesHint = "ابحث عن مشروع أو قالب..."
+    override val clearSearchDesc = "مسح البحث"
+    override val noSearchResults: (String) -> String = { q -> "لا توجد نتائج مطابقة لـ \"$q\"." }
+    override val clearSearchBtn = "مسح البحث"
+    override val copyProjectDesc = "نسخ المشروع"
+    override val copyProjectDialogTitle = "نسخ المشروع"
+    override val projectAlreadyExistsToast: (String) -> String = { n -> "يوجد مشروع باسم '$n' بالفعل" }
+    override val copiedProjectToast: (String) -> String = { n -> "تم النسخ إلى '$n'" }
 
     override val newProjectTitle = "مشروع جديد"
     override val modeLabel = "الوضع"
@@ -163,6 +173,7 @@ object ArStrings : AppStrings {
 
     override val untitledCircuit = "بدون عنوان"
     override val toolMove = "تحريك"
+    override val toolSelect = "تحديد"
     override val toolWire = "توصيل"
     override val toolErase = "مسح"
     override val toolLabel = "تسمية"
@@ -173,6 +184,7 @@ object ArStrings : AppStrings {
     override val fitBtn = "ملاءمة"
     override val hintReadOnly = "وضع القراءة فقط (التعديل معطل من المؤسسة). اضغط المفاتيح لاختبار المحاكاة."
     override val hintMove = "تحريك: اسحب العناصر أو بدّل المفاتيح أو اضغط مطولاً للنسخ واللصق."
+    override val hintSelect = "تحديد: اسحب مربعاً لتحديد عدة عناصر أو اسحب المحدد معاً أو اضغط نسخ."
     override val hintWire = "توصيل: اسحب من طرف لآخر لرسم سلك بين العناصر."
     override val hintErase = "مسح: اضغط على عنصر أو سلك لإزالته."
     override val hintLabel = "تسمية: اضغط على عنصر لإعادة تسميته أو ضبط قيمته."
@@ -181,6 +193,13 @@ object ArStrings : AppStrings {
     override val copyItem: (String) -> String = { l -> "نسخ $l" }
     override val pasteItem: (String) -> String = { l -> "لصق $l" }
     override val copiedItemToast: (String) -> String = { l -> "تم نسخ $l" }
+    override val selectedCountLabel: (Int) -> String = { n -> "تم تحديد $n" }
+    override val copySelectionBtn = "نسخ"
+    override val pasteSelectionBtn = "لصق"
+    override val clearSelectionDesc = "إلغاء التحديد"
+    override val copySelectionMenu: (Int) -> String = { n -> "نسخ $n محدد" }
+    override val pasteGroupMenu: (Int, Int) -> String = { n, w -> if (w > 0) "لصق $n عناصر و $w أسلاك" else "لصق $n عناصر" }
+    override val copiedGroupToast: (Int, Int) -> String = { n, w -> if (w > 0) "تم نسخ $n عناصر و $w أسلاك" else "تم نسخ $n عناصر" }
     override val addElementTitle = "إضافة عنصر"
     override val groupGates = "البوابات"
     override val groupInputs = "المدخلات"

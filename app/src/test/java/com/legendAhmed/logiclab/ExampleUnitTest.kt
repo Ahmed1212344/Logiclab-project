@@ -1,5 +1,6 @@
 package com.legendAhmed.logiclab
 
+import androidx.compose.ui.geometry.Offset
 import com.legendAhmed.logiclab.core.localization.AppLanguage
 import com.legendAhmed.logiclab.core.localization.stringsFor
 import com.legendAhmed.logiclab.core.model.ChatMediaType
@@ -300,5 +301,52 @@ class ExampleUnitTest {
 
         val tempPwd = generateTempPassword()
         assertEquals(10, tempPwd.length)
+    }
+
+    @Test
+    fun circuitMultiSelect_capturesAndPastesInternalWiresOnly() {
+        val c = Circuit()
+        val swA = c.add(Kind.SWITCH, 10f, 20f, "A").apply { on = true }
+        val swB = c.add(Kind.SWITCH, 10f, 100f, "B").apply { on = true }
+        val gate = c.add(Kind.AND, 120f, 40f, "G1").apply { rot = 1 }
+        val lampOutside = c.add(Kind.LAMP, 280f, 60f, "OUT")
+        c.connect(swA, 0, gate, 0)
+        c.connect(swB, 0, gate, 1)
+        c.connect(gate, 2, lampOutside, 0)
+        c.settle()
+
+        // Select swA, swB, and gate (excluding lampOutside)
+        val group = c.captureSelection(setOf(swA.id, swB.id, gate.id))!!
+        assertEquals(3, group.nodes.size)
+        assertEquals(2, group.wires.size) // Only the 2 internal wires between swA/swB and gate
+
+        val pasted = c.pasteGroup(group, Offset(400f, 300f))
+        assertEquals(3, pasted.size)
+        assertEquals(7, c.nodes.size)
+        assertEquals(5, c.wires.size) // 3 original + 2 pasted internal wires
+        val pastedGate = pasted.first { it.kind == Kind.AND }
+        assertEquals(1, pastedGate.rot)
+        assertEquals("G1", pastedGate.label)
+        assertTrue(pastedGate.hi[2]) // Pasted switches are ON so pasted AND output pin 2 is HIGH
+
+        c.removeAll(pasted.map { it.id }.toSet())
+        assertEquals(4, c.nodes.size)
+        assertEquals(3, c.wires.size)
+    }
+
+    @Test
+    fun localization_containsSearchCopyProjectAndSelectStrings() {
+        val en = stringsFor(AppLanguage.EN)
+        val ar = stringsFor(AppLanguage.AR)
+        assertTrue(en.searchProjectsAndTemplatesHint.isNotBlank())
+        assertTrue(ar.searchProjectsAndTemplatesHint.isNotBlank())
+        assertTrue(en.copyProjectDialogTitle.isNotBlank())
+        assertTrue(ar.copyProjectDialogTitle.isNotBlank())
+        assertEquals("Select", en.toolSelect)
+        assertTrue(ar.toolSelect.isNotBlank())
+        assertTrue(en.selectedCountLabel(3).contains("3"))
+        assertTrue(ar.selectedCountLabel(3).contains("3"))
+        assertTrue(en.pasteGroupMenu(3, 2).contains("2"))
+        assertTrue(ar.pasteGroupMenu(3, 2).contains("2"))
     }
 }

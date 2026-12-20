@@ -145,6 +145,29 @@ class Wire(val a: Int, val ap: Int, val b: Int, val bp: Int) {
     var conflict = false
 }
 
+data class CopiedNodeTemplate(
+    val kind: Kind,
+    val dx: Float,
+    val dy: Float,
+    val rot: Int,
+    val label: String,
+    val on: Boolean,
+    val value: Float,
+    val roles: List<Role>
+)
+
+data class CopiedWireTemplate(
+    val aIndex: Int,
+    val ap: Int,
+    val bIndex: Int,
+    val bp: Int
+)
+
+data class CopiedGroup(
+    val nodes: List<CopiedNodeTemplate>,
+    val wires: List<CopiedWireTemplate>
+)
+
 /* ============================================================
  *  Geometry (world units = dp at zoom 1)
  * ============================================================ */
@@ -286,6 +309,97 @@ class History {
         redoStack.clear()
         sync()
     }
+
+    fun exportStacks(): Pair<List<String>, List<String>> =
+        undoStack.toList() to redoStack.toList()
+
+    fun restoreStacks(undo: List<String>, redo: List<String>) {
+        undoStack.clear()
+        redoStack.clear()
+        undo.takeLast(60).forEach { undoStack.addLast(it) }
+        redo.takeLast(60).forEach { redoStack.addLast(it) }
+        sync()
+    }
+}
+
+private fun encodeB64(text: String): String =
+    java.util.Base64.getEncoder().encodeToString(text.toByteArray(Charsets.UTF_8))
+
+private fun decodeB64(raw: String): String =
+    String(java.util.Base64.getDecoder().decode(raw), Charsets.UTF_8)
+
+fun serializeCopiedGroup(group: CopiedGroup): String = buildString {
+    group.nodes.forEach { n ->
+        val rolesStr = n.roles.joinToString("") { it.ch.toString() }
+        append("CN|")
+            .append(n.kind.name).append('|')
+            .append(n.dx).append('|')
+            .append(n.dy).append('|')
+            .append(n.rot).append('|')
+            .append(encodeB64(n.label)).append('|')
+            .append(if (n.on) 1 else 0).append('|')
+            .append(n.value).append('|')
+            .append(rolesStr)
+            .append('\n')
+    }
+    group.wires.forEach { w ->
+        append("CW|")
+            .append(w.aIndex).append('|')
+            .append(w.ap).append('|')
+            .append(w.bIndex).append('|')
+            .append(w.bp)
+            .append('\n')
+    }
+}
+
+fun parseCopiedGroup(raw: String?): CopiedGroup? {
+    if (raw.isNullOrBlank()) return null
+    return runCatching {
+        val nodes = ArrayList<CopiedNodeTemplate>()
+        val wires = ArrayList<CopiedWireTemplate>()
+        raw.lineSequence().forEach { line ->
+            if (line.isBlank()) return@forEach
+            val p = line.split('|')
+            when (p[0]) {
+                "CN" -> if (p.size >= 9) {
+                    val kind = Kind.valueOf(p[1])
+                    val rolesStr = p[8]
+                    val roles = if (kind.isIC && rolesStr.length == 14) {
+                        rolesStr.map { ch ->
+                            when (ch) {
+                                'I' -> Role.IN
+                                'O' -> Role.OUT
+                                else -> Role.NC
+                            }
+                        }
+                    } else emptyList()
+                    nodes.add(
+                        CopiedNodeTemplate(
+                            kind = kind,
+                            dx = p[2].toFloat(),
+                            dy = p[3].toFloat(),
+                            rot = p[4].toInt() and 3,
+                            label = decodeB64(p[5]),
+                            on = p[6] == "1",
+                            value = p[7].toFloat(),
+                            roles = roles
+                        )
+                    )
+                }
+                "CW" -> if (p.size >= 5) {
+                    wires.add(
+                        CopiedWireTemplate(
+                            aIndex = p[1].toInt(),
+                            ap = p[2].toInt(),
+                            bIndex = p[3].toInt(),
+                            bp = p[4].toInt()
+                        )
+                    )
+                }
+            }
+        }
+        if (nodes.isEmpty()) null else CopiedGroup(nodes, wires)
+    }.getOrNull()
 }
 
 /* ============================================================

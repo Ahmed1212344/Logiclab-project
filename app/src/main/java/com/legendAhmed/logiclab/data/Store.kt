@@ -1899,4 +1899,70 @@ class Store(private val ctx: Context) {
             type = NotificationType.TEAM
         )
     }
+
+    // --- 5. Disk-Backed Active Editor Recovery Snapshot (Survives Process Death) ---
+    data class EditorRecoverySnapshot(
+        val circuitData: String,
+        val undoStack: List<String>,
+        val redoStack: List<String>,
+        val copiedGroupJson: String?,
+        val projectName: String
+    )
+
+    private val recoveryLock = Any()
+
+    private fun recoveryFile(): File = File(ctx.filesDir, "active_editor_recovery.json")
+
+    fun saveEditorRecoverySnapshot(snapshot: EditorRecoverySnapshot) {
+        val payload = JSONObject().apply {
+            put("circuitData", snapshot.circuitData)
+            put("projectName", snapshot.projectName)
+            put("copiedGroup", snapshot.copiedGroupJson ?: "")
+            put("undo", JSONArray().apply { snapshot.undoStack.takeLast(60).forEach { put(it) } })
+            put("redo", JSONArray().apply { snapshot.redoStack.takeLast(60).forEach { put(it) } })
+        }.toString()
+        ioScope.launch {
+            synchronized(recoveryLock) {
+                runCatching {
+                    val tmp = File(ctx.filesDir, "active_editor_recovery.json.tmp")
+                    tmp.writeText(payload)
+                    val dest = recoveryFile()
+                    if (!tmp.renameTo(dest)) {
+                        dest.writeText(payload)
+                        tmp.delete()
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadEditorRecoverySnapshot(): EditorRecoverySnapshot? = synchronized(recoveryLock) {
+        runCatching {
+            val file = recoveryFile()
+            if (!file.exists()) return@runCatching null
+            val obj = JSONObject(file.readText())
+            val circuitData = obj.optString("circuitData", "")
+            val undoArr = obj.optJSONArray("undo") ?: JSONArray()
+            val redoArr = obj.optJSONArray("redo") ?: JSONArray()
+            val undo = List(undoArr.length()) { undoArr.getString(it) }
+            val redo = List(redoArr.length()) { redoArr.getString(it) }
+            val copied = obj.optString("copiedGroup", "").ifBlank { null }
+            val projectName = obj.optString("projectName", "")
+            EditorRecoverySnapshot(
+                circuitData = circuitData,
+                undoStack = undo,
+                redoStack = redo,
+                copiedGroupJson = copied,
+                projectName = projectName
+            )
+        }.getOrNull()
+    }
+
+    fun clearEditorRecoverySnapshot() {
+        ioScope.launch {
+            synchronized(recoveryLock) {
+                runCatching { recoveryFile().delete() }
+            }
+        }
+    }
 }

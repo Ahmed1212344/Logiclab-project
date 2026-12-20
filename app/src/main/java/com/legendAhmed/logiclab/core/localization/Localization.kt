@@ -50,6 +50,8 @@ interface AppStrings {
     val settingsDesc: String
     val notificationsDesc: String
     val backDesc: String
+    val showTopHeaderDesc: String
+    val hideTopHeaderDesc: String
 
     // Splash / Welcome
     val skip: String
@@ -173,6 +175,14 @@ interface AppStrings {
     val invalidCircuitFile: String
     val importedCircuitToast: String
     val copiedOrgKeyToast: String
+    val searchProjectsAndTemplatesHint: String
+    val clearSearchDesc: String
+    val noSearchResults: (String) -> String
+    val clearSearchBtn: String
+    val copyProjectDesc: String
+    val copyProjectDialogTitle: String
+    val projectAlreadyExistsToast: (String) -> String
+    val copiedProjectToast: (String) -> String
 
     // New Project Screen
     val newProjectTitle: String
@@ -189,6 +199,7 @@ interface AppStrings {
     // Editor
     val untitledCircuit: String
     val toolMove: String
+    val toolSelect: String
     val toolWire: String
     val toolErase: String
     val toolLabel: String
@@ -199,6 +210,7 @@ interface AppStrings {
     val fitBtn: String
     val hintReadOnly: String
     val hintMove: String
+    val hintSelect: String
     val hintWire: String
     val hintErase: String
     val hintLabel: String
@@ -207,6 +219,13 @@ interface AppStrings {
     val copyItem: (String) -> String
     val pasteItem: (String) -> String
     val copiedItemToast: (String) -> String
+    val selectedCountLabel: (Int) -> String
+    val copySelectionBtn: String
+    val pasteSelectionBtn: String
+    val clearSelectionDesc: String
+    val copySelectionMenu: (Int) -> String
+    val pasteGroupMenu: (Int, Int) -> String
+    val copiedGroupToast: (Int, Int) -> String
     val addElementTitle: String
     val groupGates: String
     val groupInputs: String

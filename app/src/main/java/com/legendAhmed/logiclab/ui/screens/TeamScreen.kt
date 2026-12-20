@@ -100,7 +100,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.legendAhmed.logiclab.core.localization.LocalAppStrings
+import com.legendAhmed.logiclab.ui.viewmodel.TeamViewModel
 import com.legendAhmed.logiclab.core.model.ChatMediaType
 import com.legendAhmed.logiclab.core.model.Team
 import com.legendAhmed.logiclab.core.model.TeamMessage
@@ -151,18 +154,20 @@ fun TeamsTabContent(
     pal: Pal,
     onTeamChanged: () -> Unit,
     onPermissionsChanged: () -> Unit = {},
-    onOpenTeamProject: (TeamPublicProject) -> Unit
+    onOpenTeamProject: (TeamPublicProject) -> Unit,
+    teamViewModel: TeamViewModel = viewModel()
 ) {
     val ctx = LocalContext.current
     val s = LocalAppStrings.current
     val clipboard = LocalClipboardManager.current
+    val vmState by teamViewModel.uiState.collectAsStateWithLifecycle()
 
-    var teamVersion by remember { mutableStateOf(0) }
-    var selectedTeamId by remember { mutableStateOf<String?>(null) }
-    var showJoinDialog by remember { mutableStateOf(false) }
-    var showCreateDialog by remember { mutableStateOf(false) }
-    var showSearchDialog by remember { mutableStateOf(false) }
-    var prefillJoinTeamName by remember { mutableStateOf<String?>(null) }
+    val teamVersion = vmState.teamVersion
+    val selectedTeamId = vmState.selectedTeamId
+    val showJoinDialog = vmState.showJoinDialog
+    val showCreateDialog = vmState.showCreateDialog
+    val showSearchDialog = vmState.showSearchDialog
+    val prefillJoinTeamName = vmState.prefillJoinTeamName
 
     val myTeams = remember(teamVersion, username) { store.teamsForUser(username) }
     val selectedTeam = remember(teamVersion, selectedTeamId, myTeams) {
@@ -175,13 +180,14 @@ fun TeamsTabContent(
             store = store,
             username = username,
             pal = pal,
-            onBack = { selectedTeamId = null },
+            onBack = { teamViewModel.selectTeam(null) },
             onTeamUpdated = {
-                teamVersion++
+                teamViewModel.bumpTeamVersion()
                 onTeamChanged()
             },
             onPermissionsChanged = onPermissionsChanged,
-            onOpenPublicProject = onOpenTeamProject
+            onOpenPublicProject = onOpenTeamProject,
+            teamViewModel = teamViewModel
         )
     } else {
         LazyColumn(
@@ -198,8 +204,7 @@ fun TeamsTabContent(
                     pal = pal,
                     testTag = "join_team_card",
                     onClick = {
-                        prefillJoinTeamName = null
-                        showJoinDialog = true
+                        teamViewModel.setShowJoinDialog(true, prefillName = null)
                     }
                 )
             }
@@ -212,7 +217,7 @@ fun TeamsTabContent(
                     accent = pal.secondary,
                     pal = pal,
                     testTag = "create_team_card",
-                    onClick = { showCreateDialog = true }
+                    onClick = { teamViewModel.setShowCreateDialog(true) }
                 )
             }
 
@@ -224,7 +229,7 @@ fun TeamsTabContent(
                     accent = pal.primary,
                     pal = pal,
                     testTag = "search_team_card",
-                    onClick = { showSearchDialog = true }
+                    onClick = { teamViewModel.setShowSearchDialog(true) }
                 )
             }
 
@@ -270,7 +275,7 @@ fun TeamsTabContent(
                             .clip(shape)
                             .background(pal.card)
                             .border(1.dp, pal.border, shape)
-                            .clickable { selectedTeamId = team.id }
+                            .clickable { teamViewModel.selectTeam(team.id) }
                             .padding(14.dp)
                             .testTag("team_item_${team.id}"),
                         verticalAlignment = Alignment.CenterVertically
@@ -345,15 +350,15 @@ fun TeamsTabContent(
             onJoin = { key ->
                 val (joined, err) = store.joinTeamByKey(key, username, ar = s.isArabic)
                 if (joined != null) {
-                    teamVersion++
+                    teamViewModel.bumpTeamVersion()
                     onTeamChanged()
-                    showJoinDialog = false
-                    selectedTeamId = joined.id
+                    teamViewModel.setShowJoinDialog(false)
+                    teamViewModel.selectTeam(joined.id)
                     Toast.makeText(ctx, s.joinedTeamToast(joined.name), Toast.LENGTH_SHORT).show()
                 }
                 err
             },
-            onDismiss = { showJoinDialog = false }
+            onDismiss = { teamViewModel.setShowJoinDialog(false) }
         )
     }
 
@@ -363,15 +368,15 @@ fun TeamsTabContent(
             onCreate = { name, desc, customKey ->
                 val (created, err) = store.createTeam(name, desc, customKey, username, ar = s.isArabic)
                 if (created != null) {
-                    teamVersion++
+                    teamViewModel.bumpTeamVersion()
                     onTeamChanged()
-                    showCreateDialog = false
-                    selectedTeamId = created.id
+                    teamViewModel.setShowCreateDialog(false)
+                    teamViewModel.selectTeam(created.id)
                     Toast.makeText(ctx, s.teamCreatedToast(created.inviteKey), Toast.LENGTH_SHORT).show()
                 }
                 err
             },
-            onDismiss = { showCreateDialog = false }
+            onDismiss = { teamViewModel.setShowCreateDialog(false) }
         )
     }
 
@@ -381,15 +386,14 @@ fun TeamsTabContent(
             username = username,
             pal = pal,
             onOpenTeam = { team ->
-                showSearchDialog = false
-                selectedTeamId = team.id
+                teamViewModel.setShowSearchDialog(false)
+                teamViewModel.selectTeam(team.id)
             },
             onJoinWithKey = { team ->
-                showSearchDialog = false
-                prefillJoinTeamName = team.name
-                showJoinDialog = true
+                teamViewModel.setShowSearchDialog(false)
+                teamViewModel.setShowJoinDialog(true, prefillName = team.name)
             },
-            onDismiss = { showSearchDialog = false }
+            onDismiss = { teamViewModel.setShowSearchDialog(false) }
         )
     }
 }
@@ -443,25 +447,25 @@ fun TeamDetailScreen(
     onBack: () -> Unit,
     onTeamUpdated: () -> Unit,
     onPermissionsChanged: () -> Unit = {},
-    onOpenPublicProject: (TeamPublicProject) -> Unit
+    onOpenPublicProject: (TeamPublicProject) -> Unit,
+    teamViewModel: TeamViewModel = viewModel()
 ) {
     val ctx = LocalContext.current
     val s = LocalAppStrings.current
     val clipboard = LocalClipboardManager.current
     val isLeader = team.leaderUsername.equals(username, ignoreCase = true)
+    val vmState by teamViewModel.uiState.collectAsStateWithLifecycle()
 
-    var subTab by remember { mutableStateOf(0) } // 0 = Public Projects, 1 = Chat, 2 = Members
-    var msgText by remember { mutableStateOf("") }
-    var chatVersion by remember { mutableStateOf(0) }
-    var showKeyDialog by remember { mutableStateOf(false) }
-    var showRolesDialog by remember { mutableStateOf(false) }
-    var showLeaveConfirm by remember { mutableStateOf(false) }
-    var moderationTarget by remember { mutableStateOf<String?>(null) }
+    val subTab = vmState.detailSubTab // 0 = Public Projects, 1 = Chat, 2 = Members
+    val msgText = vmState.msgText
+    val chatVersion = vmState.chatVersion
+    val showKeyDialog = vmState.showKeyDialog
+    val showRolesDialog = vmState.showRolesDialog
+    val showLeaveConfirm = vmState.showLeaveConfirm
+    val moderationTarget = vmState.moderationTarget
 
     // Chat media attachment, voice recording, and playback state
-    var showAttachMenu by remember { mutableStateOf(false) }
-    var previewImageMsg by remember { mutableStateOf<TeamMessage?>(null) }
-    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
+    val showAttachMenu = vmState.showAttachMenu
 
     var isRecording by remember { mutableStateOf(false) }
     var recordStartMs by remember { mutableStateOf(0L) }
@@ -475,6 +479,9 @@ fun TeamDetailScreen(
 
     val publicProjects = remember(team.members, team.id, chatVersion) { store.teamPublicProjects(team) }
     val messages = remember(team.id, chatVersion) { store.teamMessages(team.id) }
+    val previewImageMsg = remember(vmState.previewImageMsgId, messages) {
+        vmState.previewImageMsgId?.let { id -> messages.firstOrNull { it.id == id } }
+    }
     val usersMap = remember(team.members) {
         store.getUsers().associateBy { it.username.lowercase() }
     }
@@ -577,8 +584,8 @@ fun TeamDetailScreen(
                 mediaPath = file.absolutePath,
                 durationSec = secs
             )
-            msgText = ""
-            chatVersion++
+            teamViewModel.setMsgText("")
+            teamViewModel.bumpChatVersion()
         } else {
             runCatching { file?.delete() }
         }
@@ -597,16 +604,16 @@ fun TeamDetailScreen(
                 mediaType = ChatMediaType.IMAGE,
                 mediaPath = savedPath
             )
-            msgText = ""
-            chatVersion++
+            teamViewModel.setMsgText("")
+            teamViewModel.bumpChatVersion()
         }
     }
 
     val takePictureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { success: Boolean ->
-        val file = pendingCameraFile
-        pendingCameraFile = null
+        val file = vmState.pendingCameraFilePath?.let(::File)
+        teamViewModel.setPendingCameraFilePath(null)
         if (success && file != null && file.exists() && file.length() > 0L) {
             store.sendTeamMessage(
                 teamId = team.id,
@@ -615,8 +622,8 @@ fun TeamDetailScreen(
                 mediaType = ChatMediaType.IMAGE,
                 mediaPath = file.absolutePath
             )
-            msgText = ""
-            chatVersion++
+            teamViewModel.setMsgText("")
+            teamViewModel.bumpChatVersion()
         } else {
             runCatching { file?.delete() }
         }
@@ -632,11 +639,11 @@ fun TeamDetailScreen(
             Toast.makeText(ctx, s.cameraLaunchErrorToast, Toast.LENGTH_SHORT).show()
             return
         }
-        pendingCameraFile = file
+        teamViewModel.setPendingCameraFilePath(file.absolutePath)
         runCatching {
             takePictureLauncher.launch(uri)
         }.onFailure {
-            pendingCameraFile = null
+            teamViewModel.setPendingCameraFilePath(null)
             runCatching { file.delete() }
             Toast.makeText(ctx, s.cameraLaunchErrorToast, Toast.LENGTH_SHORT).show()
         }
@@ -751,7 +758,7 @@ fun TeamDetailScreen(
                 ) {
                     if (isLeader) {
                         OutlinedButton(
-                            onClick = { showRolesDialog = true },
+                            onClick = { teamViewModel.setShowRolesDialog(true) },
                             border = BorderStroke(1.dp, pal.border),
                             shape = controlShape,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -762,7 +769,7 @@ fun TeamDetailScreen(
                             Text(s.rolesBtn, color = pal.ink, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                         OutlinedButton(
-                            onClick = { showKeyDialog = true },
+                            onClick = { teamViewModel.setShowKeyDialog(true) },
                             border = BorderStroke(1.dp, pal.primary),
                             shape = controlShape,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -772,7 +779,7 @@ fun TeamDetailScreen(
                         }
                     }
                     OutlinedButton(
-                        onClick = { showLeaveConfirm = true },
+                        onClick = { teamViewModel.setShowLeaveConfirm(true) },
                         border = BorderStroke(1.dp, Danger),
                         shape = controlShape,
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -786,9 +793,9 @@ fun TeamDetailScreen(
 
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(s.publicCountTab(publicProjects.size), subTab == 0, pal) { subTab = 0 }
-                    Pill(s.chatCountTab(messages.size), subTab == 1, pal) { subTab = 1 }
-                    Pill(s.membersCountTab(team.members.size), subTab == 2, pal) { subTab = 2 }
+                    Pill(s.publicCountTab(publicProjects.size), subTab == 0, pal) { teamViewModel.setDetailSubTab(0) }
+                    Pill(s.chatCountTab(messages.size), subTab == 1, pal) { teamViewModel.setDetailSubTab(1) }
+                    Pill(s.membersCountTab(team.members.size), subTab == 2, pal) { teamViewModel.setDetailSubTab(2) }
                 }
             }
             HorizontalDivider(thickness = 1.dp, color = pal.border)
@@ -956,7 +963,7 @@ fun TeamDetailScreen(
                                                             if (isMe) Color.White.copy(alpha = 0.35f) else pal.border,
                                                             RoundedCornerShape(4.dp)
                                                         )
-                                                        .clickable { previewImageMsg = m }
+                                                        .clickable { teamViewModel.setPreviewImageMsgId(m.id) }
                                                         .testTag("chat_image_${m.id}")
                                                 )
                                             } else {
@@ -1106,7 +1113,7 @@ fun TeamDetailScreen(
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(pal.card)
                                         .border(1.dp, pal.border, RoundedCornerShape(6.dp))
-                                        .clickable { showAttachMenu = true }
+                                        .clickable { teamViewModel.setShowAttachMenu(true) }
                                         .testTag("team_chat_attach_image_button"),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1114,14 +1121,14 @@ fun TeamDetailScreen(
                                 }
                                 DropdownMenu(
                                     expanded = showAttachMenu,
-                                    onDismissRequest = { showAttachMenu = false },
+                                    onDismissRequest = { teamViewModel.setShowAttachMenu(false) },
                                     modifier = Modifier.background(pal.card)
                                 ) {
                                     DropdownMenuItem(
                                         text = { Text(s.photoGalleryOption, color = pal.ink, fontWeight = FontWeight.SemiBold) },
                                         leadingIcon = { Icon(Icons.Default.PhotoLibrary, contentDescription = null, tint = pal.primary) },
                                         onClick = {
-                                            showAttachMenu = false
+                                            teamViewModel.setShowAttachMenu(false)
                                             galleryLauncher.launch(
                                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                             )
@@ -1132,7 +1139,7 @@ fun TeamDetailScreen(
                                         text = { Text(s.takePhotoOption, color = pal.ink, fontWeight = FontWeight.SemiBold) },
                                         leadingIcon = { Icon(Icons.Default.CameraAlt, contentDescription = null, tint = pal.primary) },
                                         onClick = {
-                                            showAttachMenu = false
+                                            teamViewModel.setShowAttachMenu(false)
                                             if (store.hasCameraPermission()) {
                                                 launchCameraCapture()
                                             } else {
@@ -1146,7 +1153,7 @@ fun TeamDetailScreen(
                             Spacer(Modifier.width(6.dp))
                             OutlinedTextField(
                                 value = msgText,
-                                onValueChange = { msgText = it },
+                                onValueChange = { teamViewModel.setMsgText(it) },
                                 placeholder = { Text(s.messagePlaceholder(team.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 singleLine = true,
                                 shape = RoundedCornerShape(6.dp),
@@ -1180,8 +1187,8 @@ fun TeamDetailScreen(
                                     .clickable {
                                         if (msgText.isNotBlank()) {
                                             store.sendTeamMessage(team.id, username, msgText)
-                                            msgText = ""
-                                            chatVersion++
+                                            teamViewModel.setMsgText("")
+                                            teamViewModel.bumpChatVersion()
                                         }
                                     }
                                     .testTag("team_chat_send_button"),
@@ -1214,7 +1221,7 @@ fun TeamDetailScreen(
                                     Text(s.teamRolesModTitle, color = pal.ink, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                     Text(s.teamRolesModSub, color = pal.sub, fontSize = 11.sp)
                                 }
-                                TextButton(onClick = { showRolesDialog = true }) {
+                                TextButton(onClick = { teamViewModel.setShowRolesDialog(true) }) {
                                     Text(s.customizeBtn, color = pal.primary, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                 }
                             }
@@ -1234,7 +1241,7 @@ fun TeamDetailScreen(
                                 .clip(shape)
                                 .background(pal.card)
                                 .border(1.dp, pal.border, shape)
-                                .clickable(enabled = isLeader && !isTeamLeader) { moderationTarget = member }
+                                .clickable(enabled = isLeader && !isTeamLeader) { teamViewModel.setModerationTarget(member) }
                                 .padding(12.dp)
                                 .testTag("team_member_card_$member")
                         ) {
@@ -1279,7 +1286,7 @@ fun TeamDetailScreen(
                                         )
                                     }
                                     IconButton(
-                                        onClick = { moderationTarget = member },
+                                        onClick = { teamViewModel.setModerationTarget(member) },
                                         modifier = Modifier.size(36.dp).testTag("manage_member_$member")
                                     ) {
                                         Icon(Icons.Default.ManageAccounts, contentDescription = s.manageMemberTitle(member), tint = pal.ink, modifier = Modifier.size(19.dp))
@@ -1338,13 +1345,13 @@ fun TeamDetailScreen(
             onSave = { customKey ->
                 val (updated, err) = store.updateTeamKey(team.id, customKey, ar = s.isArabic)
                 if (updated != null) {
-                    showKeyDialog = false
+                    teamViewModel.setShowKeyDialog(false)
                     onTeamUpdated()
                     Toast.makeText(ctx, s.inviteKeyUpdatedToast(updated.inviteKey), Toast.LENGTH_SHORT).show()
                 }
                 err
             },
-            onDismiss = { showKeyDialog = false }
+            onDismiss = { teamViewModel.setShowKeyDialog(false) }
         )
     }
 
@@ -1363,7 +1370,7 @@ fun TeamDetailScreen(
                 store.deleteCustomTeamRole(team.id, name)
                 onTeamUpdated()
             },
-            onDismiss = { showRolesDialog = false }
+            onDismiss = { teamViewModel.setShowRolesDialog(false) }
         )
     }
 
@@ -1374,29 +1381,29 @@ fun TeamDetailScreen(
             pal = pal,
             onAssignRole = { roleName ->
                 store.setTeamMemberRole(team.id, target, roleName)
-                moderationTarget = null
+                teamViewModel.setModerationTarget(null)
                 onTeamUpdated()
                 Toast.makeText(ctx, s.memberNowRoleToast(target, roleName), Toast.LENGTH_SHORT).show()
             },
             onKick = {
                 store.kickTeamMember(team.id, target)
-                moderationTarget = null
+                teamViewModel.setModerationTarget(null)
                 onTeamUpdated()
                 Toast.makeText(ctx, s.kickedToast(target, team.name), Toast.LENGTH_SHORT).show()
             },
             onBan = {
                 store.banTeamMember(team.id, target)
-                moderationTarget = null
+                teamViewModel.setModerationTarget(null)
                 onTeamUpdated()
                 Toast.makeText(ctx, s.bannedToast(target, team.name), Toast.LENGTH_SHORT).show()
             },
-            onDismiss = { moderationTarget = null }
+            onDismiss = { teamViewModel.setModerationTarget(null) }
         )
     }
 
     if (showLeaveConfirm) {
         AlertDialog(
-            onDismissRequest = { showLeaveConfirm = false },
+            onDismissRequest = { teamViewModel.setShowLeaveConfirm(false) },
             containerColor = pal.card,
             title = { Text(s.leaveTeamTitle(team.name), color = pal.ink, fontWeight = FontWeight.Bold) },
             text = {
@@ -1416,7 +1423,7 @@ fun TeamDetailScreen(
                 TextButton(
                     onClick = {
                         store.leaveTeam(team.id, username)
-                        showLeaveConfirm = false
+                        teamViewModel.setShowLeaveConfirm(false)
                         onTeamUpdated()
                         onBack()
                         Toast.makeText(ctx, s.leftTeamToast(team.name), Toast.LENGTH_SHORT).show()
@@ -1427,7 +1434,7 @@ fun TeamDetailScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showLeaveConfirm = false }) { Text(s.cancel, color = pal.sub) }
+                TextButton(onClick = { teamViewModel.setShowLeaveConfirm(false) }) { Text(s.cancel, color = pal.sub) }
             }
         )
     }
@@ -1435,13 +1442,13 @@ fun TeamDetailScreen(
     previewImageMsg?.let { imgMsg ->
         val fullBmp = remember(imgMsg.mediaPath) { imgMsg.mediaPath?.let { loadChatImageBitmap(it) } }
         AlertDialog(
-            onDismissRequest = { previewImageMsg = null },
+            onDismissRequest = { teamViewModel.setPreviewImageMsgId(null) },
             containerColor = pal.card,
             shape = RoundedCornerShape(8.dp),
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s.imagePreviewTitle, color = pal.ink, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { previewImageMsg = null }, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = { teamViewModel.setPreviewImageMsgId(null) }, modifier = Modifier.size(32.dp)) {
                         Icon(Icons.Default.Close, contentDescription = s.close, tint = pal.sub)
                     }
                 }
@@ -1466,7 +1473,7 @@ fun TeamDetailScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { previewImageMsg = null }) {
+                TextButton(onClick = { teamViewModel.setPreviewImageMsgId(null) }) {
                     Text(s.close, color = pal.primary, fontWeight = FontWeight.Bold)
                 }
             }

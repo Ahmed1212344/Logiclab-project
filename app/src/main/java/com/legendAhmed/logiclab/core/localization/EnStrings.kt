@@ -29,6 +29,8 @@ object EnStrings : AppStrings {
     override val settingsDesc = "Settings"
     override val notificationsDesc = "Notifications"
     override val backDesc = "Back"
+    override val showTopHeaderDesc = "Show top header"
+    override val hideTopHeaderDesc = "Hide top header"
 
     override val skip = "Skip"
     override val workbenchTag = "WORKBENCH"
@@ -149,6 +151,14 @@ object EnStrings : AppStrings {
     override val invalidCircuitFile = "Invalid circuit file"
     override val importedCircuitToast = "Imported circuit"
     override val copiedOrgKeyToast = "Copied organization key"
+    override val searchProjectsAndTemplatesHint = "Search projects or templates..."
+    override val clearSearchDesc = "Clear search"
+    override val noSearchResults: (String) -> String = { q -> "No matches found for \"$q\"." }
+    override val clearSearchBtn = "Clear Search"
+    override val copyProjectDesc = "Copy project"
+    override val copyProjectDialogTitle = "Copy Project"
+    override val projectAlreadyExistsToast: (String) -> String = { n -> "A project named '$n' already exists" }
+    override val copiedProjectToast: (String) -> String = { n -> "Copied to '$n'" }
 
     override val newProjectTitle = "New project"
     override val modeLabel = "Mode"
@@ -163,6 +173,7 @@ object EnStrings : AppStrings {
 
     override val untitledCircuit = "Untitled"
     override val toolMove = "Move"
+    override val toolSelect = "Select"
     override val toolWire = "Wire"
     override val toolErase = "Erase"
     override val toolLabel = "Label"
@@ -173,6 +184,7 @@ object EnStrings : AppStrings {
     override val fitBtn = "Fit"
     override val hintReadOnly = "Read-only mode (editing disabled by Organization). Tap switches to test simulation."
     override val hintMove = "Move: drag items, tap switches, or hold an item to Copy / empty space to Paste."
+    override val hintSelect = "Select: drag a box to select multiple items, drag selection together, or tap Copy."
     override val hintWire = "Wire: drag from a pin to another pin to draw a wire."
     override val hintErase = "Erase: tap an item or a wire to remove it."
     override val hintLabel = "Label: tap an item to rename it or set its value."
@@ -181,6 +193,13 @@ object EnStrings : AppStrings {
     override val copyItem: (String) -> String = { l -> "Copy $l" }
     override val pasteItem: (String) -> String = { l -> "Paste $l" }
     override val copiedItemToast: (String) -> String = { l -> "Copied $l" }
+    override val selectedCountLabel: (Int) -> String = { n -> "$n selected" }
+    override val copySelectionBtn = "Copy"
+    override val pasteSelectionBtn = "Paste"
+    override val clearSelectionDesc = "Clear selection"
+    override val copySelectionMenu: (Int) -> String = { n -> "Copy $n selected" }
+    override val pasteGroupMenu: (Int, Int) -> String = { n, w -> if (w > 0) "Paste $n items & $w wires" else "Paste $n items" }
+    override val copiedGroupToast: (Int, Int) -> String = { n, w -> if (w > 0) "Copied $n elements & $w wires" else "Copied $n elements" }
     override val addElementTitle = "Add element"
     override val groupGates = "Gates"
     override val groupInputs = "Inputs"

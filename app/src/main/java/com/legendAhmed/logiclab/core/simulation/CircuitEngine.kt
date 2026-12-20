@@ -5,6 +5,9 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import com.legendAhmed.logiclab.core.model.CopiedGroup
+import com.legendAhmed.logiclab.core.model.CopiedNodeTemplate
+import com.legendAhmed.logiclab.core.model.CopiedWireTemplate
 import com.legendAhmed.logiclab.core.model.Dim
 import com.legendAhmed.logiclab.core.model.GateUnit
 import com.legendAhmed.logiclab.core.model.Kind
@@ -113,12 +116,83 @@ class Circuit {
         return n
     }
 
+    fun captureSelection(ids: Set<Int>): CopiedGroup? {
+        if (ids.isEmpty()) return null
+        val selectedNodes = nodes.filter { it.id in ids }
+        if (selectedNodes.isEmpty()) return null
+        val minX = selectedNodes.minOf { it.x }
+        val maxX = selectedNodes.maxOf { it.x + Dim.rw(it) }
+        val minY = selectedNodes.minOf { it.y }
+        val maxY = selectedNodes.maxOf { it.y + Dim.rh(it) }
+        val cx = (minX + maxX) / 2f
+        val cy = (minY + maxY) / 2f
+        val indexById = HashMap<Int, Int>(selectedNodes.size)
+        val nodeTemplates = selectedNodes.mapIndexed { idx, nd ->
+            indexById[nd.id] = idx
+            CopiedNodeTemplate(
+                kind = nd.kind,
+                dx = nd.x - cx,
+                dy = nd.y - cy,
+                rot = nd.rot,
+                label = nd.label,
+                on = nd.on,
+                value = nd.value,
+                roles = if (nd.kind.isIC) nd.roles.toList() else emptyList()
+            )
+        }
+        val wireTemplates = wires.mapNotNull { w ->
+            val ai = indexById[w.a] ?: return@mapNotNull null
+            val bi = indexById[w.b] ?: return@mapNotNull null
+            CopiedWireTemplate(ai, w.ap, bi, w.bp)
+        }
+        return CopiedGroup(nodeTemplates, wireTemplates)
+    }
+
+    fun pasteGroup(group: CopiedGroup, centerWorld: Offset): List<Node> {
+        if (group.nodes.isEmpty()) return emptyList()
+        val created = ArrayList<Node>(group.nodes.size)
+        for (tpl in group.nodes) {
+            val n = Node(
+                id = nextId++,
+                kind = tpl.kind,
+                x = centerWorld.x + tpl.dx,
+                y = centerWorld.y + tpl.dy,
+                label = tpl.label
+            )
+            n.rot = tpl.rot
+            n.on = tpl.on
+            n.value = tpl.value
+            if (tpl.kind.isIC && tpl.roles.size == 14) {
+                for (i in 0 until 14) n.roles[i] = tpl.roles[i]
+            }
+            nodes.add(n)
+            nodeMap[n.id] = n
+            created.add(n)
+        }
+        for (wt in group.wires) {
+            val a = created.getOrNull(wt.aIndex)
+            val b = created.getOrNull(wt.bIndex)
+            if (a != null && b != null) {
+                connect(a, wt.ap, b, wt.bp)
+            }
+        }
+        settle()
+        return created
+    }
+
     fun byId(id: Int): Node? = nodeMap[id]
 
     fun remove(n: Node) {
         wires.removeAll { it.a == n.id || it.b == n.id }
         nodes.remove(n)
         nodeMap.remove(n.id)
+    }
+
+    fun removeAll(ids: Set<Int>) {
+        if (ids.isEmpty()) return
+        wires.removeAll { it.a in ids || it.b in ids }
+        nodes.removeAll { it.id in ids }
+        ids.forEach { nodeMap.remove(it) }
     }
 
     fun clearAll() {

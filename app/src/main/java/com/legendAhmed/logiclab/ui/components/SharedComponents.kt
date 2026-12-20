@@ -305,10 +305,10 @@ fun Pill(text: String, selected: Boolean, pal: Pal, modifier: Modifier = Modifie
 }
 
 @Composable
-fun RoundGlyph(glyph: String, pal: Pal, enabled: Boolean = true, onClick: () -> Unit) {
+fun RoundGlyph(glyph: String, pal: Pal, enabled: Boolean = true, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(6.dp)
     Box(
-        Modifier
+        modifier
             .size(36.dp)
             .clip(shape)
             .clickable(enabled = enabled, onClick = onClick),
