@@ -160,8 +160,11 @@ object EnStrings : AppStrings {
     override val clearSearchBtn = "Clear Search"
     override val copyProjectDesc = "Copy project"
     override val copyProjectDialogTitle = "Copy Project"
+    override val renameProjectDesc = "Rename project"
+    override val renameProjectDialogTitle = "Rename Project"
     override val projectAlreadyExistsToast: (String) -> String = { n -> "A project named '$n' already exists" }
     override val copiedProjectToast: (String) -> String = { n -> "Copied to '$n'" }
+    override val renamedProjectToast: (String) -> String = { n -> "Renamed to '$n'" }
 
     override val newProjectTitle = "New project"
     override val modeLabel = "Mode"

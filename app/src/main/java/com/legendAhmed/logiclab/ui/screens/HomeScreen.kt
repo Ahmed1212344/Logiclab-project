@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
@@ -209,6 +210,7 @@ fun HomeScreen(
     val selectedLearnCategory = vmState.selectedLearnCategory
     val searchQuery = vmState.searchQuery
     val copySourceProject = vmState.copySourceProject
+    val renameSourceProject = vmState.renameSourceProject
 
     val showSettings = vmState.showSettings
     val showAvatarPicker = vmState.showAvatarPicker
@@ -285,6 +287,30 @@ fun HomeScreen(
         }
     }
 
+    fun executeRenameProject(origName: String, origData: String, isPublic: Boolean, newName: String) {
+        if (!perms.canSaveProject || !perms.canEditCircuit) {
+            Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+            homeViewModel.clearRenameProject()
+        } else if (newName == origName) {
+            homeViewModel.clearRenameProject()
+        } else if (store.rename(origName, newName, origData, if (isGuest) false else isPublic)) {
+            if (!isGuest) {
+                store.recordOrgUserActivity(
+                    actorUsername = username,
+                    title = "Renamed Project",
+                    detail = "Renamed '$origName' to '$newName'.",
+                    type = NotificationType.SYSTEM
+                )
+            }
+            homeViewModel.bumpVersion()
+            homeViewModel.clearRenameProject()
+            Toast.makeText(ctx, s.renamedProjectToast(newName), Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+            homeViewModel.clearRenameProject()
+        }
+    }
+
     fun executeRestoreDeleted(snap: DeletedProjectSnapshot) {
         if (store.save(snap.name, snap.data)) {
             if (!isGuest) {
@@ -317,6 +343,14 @@ fun HomeScreen(
                 val newName = vmState.pendingCopyNewName
                 if (src != null && newName.isNotBlank()) {
                     executeCopyProject(src.first, src.second, newName)
+                }
+            }
+            PendingFileAction.HOME_RENAME_PROJECT -> {
+                onConsumeAuthorizedFileAction()
+                val src = vmState.renameSourceProject
+                val newName = vmState.pendingRenameNewName
+                if (src != null && newName.isNotBlank()) {
+                    executeRenameProject(src.first, src.second, src.third, newName)
                 }
             }
             PendingFileAction.HOME_RESTORE_DELETED -> {
@@ -626,47 +660,54 @@ fun HomeScreen(
                             )
                         }
                         val modeName = if (isFullMode) s.modeFull else s.modeNormal
-                        Row(
+                        Column(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(controlShape)
                                 .background(pal.card)
                                 .border(1.dp, pal.border, controlShape)
                                 .clickable { open(n, data) }
-                                .padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 4.dp)
                         ) {
-                            Box(
-                                Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(pal.primary),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    n.first().uppercase(),
-                                    color = Color.White,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = TechMonoFont
-                                )
+                                Box(
+                                    Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(pal.primary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        n.first().uppercase(),
+                                        color = Color.White,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = TechMonoFont
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(n, color = pal.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        s.projectStats(nodeCount, wireCount, modeName),
+                                        color = pal.sub,
+                                        fontSize = 11.5.sp,
+                                        fontFamily = if (s.isArabic) null else TechMonoFont
+                                    )
+                                }
                             }
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(n, color = pal.ink, fontSize = 15.5.sp, fontWeight = FontWeight.Bold)
-                                Text(
-                                    s.projectStats(nodeCount, wireCount, modeName),
-                                    color = pal.sub,
-                                    fontSize = 11.5.sp,
-                                    fontFamily = if (s.isArabic) null else TechMonoFont
-                                )
-                                Spacer(Modifier.height(6.dp))
+                            Spacer(Modifier.height(2.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
                                 val visShape = RoundedCornerShape(4.dp)
-                                Row(
+                                Box(
                                     modifier = Modifier
-                                        .clip(visShape)
-                                        .background(if (isPublic) OnlineGreen.copy(alpha = 0.14f) else pal.bg)
-                                        .border(1.dp, if (isPublic) OnlineGreen else pal.border, visShape)
+                                        .heightIn(min = 48.dp)
                                         .clickable {
                                             if (isGuest) {
                                                 Toast.makeText(ctx, s.signInPublishToast, Toast.LENGTH_SHORT).show()
@@ -681,63 +722,97 @@ fun HomeScreen(
                                                 ).show()
                                             }
                                         }
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
                                         .testTag("visibility_toggle_$n"),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(visShape)
+                                            .background(if (isPublic) OnlineGreen.copy(alpha = 0.14f) else pal.bg)
+                                            .border(1.dp, if (isPublic) OnlineGreen else pal.border, visShape)
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPublic) Icons.Default.Public else Icons.Default.Lock,
+                                            contentDescription = null,
+                                            tint = if (isPublic) OnlineGreen else pal.sub,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            if (isPublic) s.statusPublic else s.statusPrivate,
+                                            color = if (isPublic) OnlineGreen else pal.sub,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.weight(1f))
+                                IconButton(
+                                    onClick = {
+                                        if (!perms.canSaveProject || !perms.canEditCircuit) {
+                                            Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            homeViewModel.startRenameProject(n, data, isPublic)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("rename_project_$n")
                                 ) {
                                     Icon(
-                                        imageVector = if (isPublic) Icons.Default.Public else Icons.Default.Lock,
-                                        contentDescription = null,
-                                        tint = if (isPublic) OnlineGreen else pal.sub,
-                                        modifier = Modifier.size(12.dp)
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = s.renameProjectDesc,
+                                        tint = pal.primary,
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                    Spacer(Modifier.width(4.dp))
+                                }
+                                IconButton(
+                                    onClick = {
+                                        if (!perms.canCreateProject) {
+                                            Toast.makeText(ctx, s.permDisabledCreate, Toast.LENGTH_SHORT).show()
+                                        } else if (!perms.canSaveProject || !perms.canEditCircuit) {
+                                            Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+                                        } else if (isFullMode && !perms.canUseFullMode) {
+                                            Toast.makeText(ctx, s.permDisabledFull, Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            homeViewModel.startCopyProject(n, data)
+                                        }
+                                    },
+                                    modifier = Modifier.testTag("copy_project_$n")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = s.copyProjectDesc,
+                                        tint = pal.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(min = 48.dp)
+                                        .heightIn(min = 48.dp)
+                                        .clip(controlShape)
+                                        .clickable {
+                                            if (perms.canDeleteProject) {
+                                                homeViewModel.setDeletedSnapshot(DeletedProjectSnapshot(n, data, isPublic))
+                                                store.delete(n)
+                                                homeViewModel.bumpVersion()
+                                            } else {
+                                                Toast.makeText(ctx, s.permDisabledDelete, Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
+                                        .padding(horizontal = 8.dp)
+                                        .testTag("delete_project_$n"),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Text(
-                                        if (isPublic) s.statusPublic else s.statusPrivate,
-                                        color = if (isPublic) OnlineGreen else pal.sub,
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Bold
+                                        if (perms.canDeleteProject) s.delete else s.locked,
+                                        color = if (perms.canDeleteProject) pal.sub else Danger.copy(alpha = 0.7f),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
-                            IconButton(
-                                onClick = {
-                                    if (!perms.canCreateProject) {
-                                        Toast.makeText(ctx, s.permDisabledCreate, Toast.LENGTH_SHORT).show()
-                                    } else if (!perms.canSaveProject || !perms.canEditCircuit) {
-                                        Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
-                                    } else if (isFullMode && !perms.canUseFullMode) {
-                                        Toast.makeText(ctx, s.permDisabledFull, Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        homeViewModel.startCopyProject(n, data)
-                                    }
-                                },
-                                modifier = Modifier.testTag("copy_project_$n")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ContentCopy,
-                                    contentDescription = s.copyProjectDesc,
-                                    tint = pal.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Text(
-                                if (perms.canDeleteProject) s.delete else s.locked,
-                                color = if (perms.canDeleteProject) pal.sub else Danger.copy(alpha = 0.7f),
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier
-                                    .clickable {
-                                        if (perms.canDeleteProject) {
-                                            homeViewModel.setDeletedSnapshot(DeletedProjectSnapshot(n, data, isPublic))
-                                            store.delete(n)
-                                            homeViewModel.bumpVersion()
-                                        } else {
-                                            Toast.makeText(ctx, s.permDisabledDelete, Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                    .padding(8.dp)
-                            )
                         }
                     }
                 }
@@ -1058,6 +1133,29 @@ fun HomeScreen(
             } else {
                 homeViewModel.preparePendingCopy(newName, hideDialog = true)
                 onRequireFileSaveAuth(PendingFileAction.HOME_COPY_PROJECT)
+            }
+        }
+    }
+
+    if (renameSourceProject != null && vmState.pendingRenameNewName.isBlank()) {
+        val (origName, origData, isPublic) = renameSourceProject
+        NameDialog(s.renameProjectDialogTitle, origName, pal, {
+            homeViewModel.clearRenameProject()
+        }) { entered ->
+            val newName = entered.trim()
+            if (newName.isBlank() || newName == origName) {
+                homeViewModel.clearRenameProject()
+                return@NameDialog
+            }
+            if (names.any { !it.equals(origName, ignoreCase = true) && it.equals(newName, ignoreCase = true) }) {
+                Toast.makeText(ctx, s.projectAlreadyExistsToast(newName), Toast.LENGTH_SHORT).show()
+                return@NameDialog
+            }
+            if (store.canSaveForCurrentMode()) {
+                executeRenameProject(origName, origData, isPublic, newName)
+            } else {
+                homeViewModel.preparePendingRename(newName)
+                onRequireFileSaveAuth(PendingFileAction.HOME_RENAME_PROJECT)
             }
         }
     }

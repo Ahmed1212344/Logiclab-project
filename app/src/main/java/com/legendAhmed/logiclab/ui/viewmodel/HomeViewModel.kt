@@ -29,6 +29,10 @@ data class HomeUiState(
     val copySourceName: String? = null,
     val copySourceData: String? = null,
     val pendingCopyNewName: String = "",
+    val renameSourceName: String? = null,
+    val renameSourceData: String? = null,
+    val renameSourceIsPublic: Boolean = false,
+    val pendingRenameNewName: String = "",
     val deletedSnapshot: DeletedProjectSnapshot? = null,
     val showSettings: Boolean = false,
     val showAvatarPicker: Boolean = false,
@@ -41,6 +45,11 @@ data class HomeUiState(
 ) {
     val copySourceProject: Pair<String, String>?
         get() = if (copySourceName != null && copySourceData != null) copySourceName to copySourceData else null
+
+    val renameSourceProject: Triple<String, String, Boolean>?
+        get() = if (renameSourceName != null && renameSourceData != null) {
+            Triple(renameSourceName, renameSourceData, renameSourceIsPublic)
+        } else null
 }
 
 class HomeViewModel(
@@ -60,6 +69,10 @@ class HomeViewModel(
         private const val K_COPY_SRC_NAME = "home_copy_src_name"
         private const val K_COPY_SRC_DATA = "home_copy_src_data"
         private const val K_PENDING_COPY_NAME = "home_pending_copy_name"
+        private const val K_RENAME_SRC_NAME = "home_rename_src_name"
+        private const val K_RENAME_SRC_DATA = "home_rename_src_data"
+        private const val K_RENAME_SRC_PUBLIC = "home_rename_src_public"
+        private const val K_PENDING_RENAME_NAME = "home_pending_rename_name"
         private const val K_DEL_NAME = "home_del_name"
         private const val K_DEL_DATA = "home_del_data"
         private const val K_DEL_PUBLIC = "home_del_public"
@@ -96,6 +109,10 @@ class HomeViewModel(
             copySourceName = savedStateHandle.get<String>(K_COPY_SRC_NAME),
             copySourceData = savedStateHandle.get<String>(K_COPY_SRC_DATA),
             pendingCopyNewName = savedStateHandle.get<String>(K_PENDING_COPY_NAME) ?: "",
+            renameSourceName = savedStateHandle.get<String>(K_RENAME_SRC_NAME),
+            renameSourceData = savedStateHandle.get<String>(K_RENAME_SRC_DATA),
+            renameSourceIsPublic = savedStateHandle.get<Boolean>(K_RENAME_SRC_PUBLIC) ?: false,
+            pendingRenameNewName = savedStateHandle.get<String>(K_PENDING_RENAME_NAME) ?: "",
             deletedSnapshot = restoreDeletedSnapshot(),
             showSettings = savedStateHandle.get<Boolean>(K_SHOW_SETTINGS) ?: false,
             showAvatarPicker = savedStateHandle.get<Boolean>(K_SHOW_AVATAR) ?: false,
@@ -224,6 +241,41 @@ class HomeViewModel(
         savedStateHandle[K_PENDING_COPY_NAME] = ""
         _uiState.update {
             it.copy(copySourceName = null, copySourceData = null, pendingCopyNewName = "")
+        }
+    }
+
+    fun startRenameProject(origName: String, origData: String, isPublic: Boolean) {
+        savedStateHandle[K_RENAME_SRC_NAME] = origName
+        savedStateHandle[K_RENAME_SRC_DATA] = origData
+        savedStateHandle[K_RENAME_SRC_PUBLIC] = isPublic
+        savedStateHandle[K_PENDING_RENAME_NAME] = ""
+        _uiState.update {
+            it.copy(
+                renameSourceName = origName,
+                renameSourceData = origData,
+                renameSourceIsPublic = isPublic,
+                pendingRenameNewName = ""
+            )
+        }
+    }
+
+    fun preparePendingRename(newName: String) {
+        savedStateHandle[K_PENDING_RENAME_NAME] = newName
+        _uiState.update { it.copy(pendingRenameNewName = newName) }
+    }
+
+    fun clearRenameProject() {
+        savedStateHandle[K_RENAME_SRC_NAME] = null
+        savedStateHandle[K_RENAME_SRC_DATA] = null
+        savedStateHandle[K_RENAME_SRC_PUBLIC] = false
+        savedStateHandle[K_PENDING_RENAME_NAME] = ""
+        _uiState.update {
+            it.copy(
+                renameSourceName = null,
+                renameSourceData = null,
+                renameSourceIsPublic = false,
+                pendingRenameNewName = ""
+            )
         }
     }
 

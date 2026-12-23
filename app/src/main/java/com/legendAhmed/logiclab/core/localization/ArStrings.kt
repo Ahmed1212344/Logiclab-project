@@ -160,8 +160,11 @@ object ArStrings : AppStrings {
     override val clearSearchBtn = "مسح البحث"
     override val copyProjectDesc = "نسخ المشروع"
     override val copyProjectDialogTitle = "نسخ المشروع"
+    override val renameProjectDesc = "إعادة تسمية المشروع"
+    override val renameProjectDialogTitle = "إعادة تسمية المشروع"
     override val projectAlreadyExistsToast: (String) -> String = { n -> "يوجد مشروع باسم '$n' بالفعل" }
     override val copiedProjectToast: (String) -> String = { n -> "تم النسخ إلى '$n'" }
+    override val renamedProjectToast: (String) -> String = { n -> "تمت إعادة التسمية إلى '$n'" }
 
     override val newProjectTitle = "مشروع جديد"
     override val modeLabel = "الوضع"

@@ -184,8 +184,11 @@ interface AppStrings {
     val clearSearchBtn: String
     val copyProjectDesc: String
     val copyProjectDialogTitle: String
+    val renameProjectDesc: String
+    val renameProjectDialogTitle: String
     val projectAlreadyExistsToast: (String) -> String
     val copiedProjectToast: (String) -> String
+    val renamedProjectToast: (String) -> String
 
     // New Project Screen
     val newProjectTitle: String

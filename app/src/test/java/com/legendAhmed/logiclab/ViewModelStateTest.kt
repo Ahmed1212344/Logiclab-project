@@ -99,6 +99,8 @@ class ViewModelStateTest {
         vm1.setSearchQuery("encoder")
         vm1.setLearnCategory(LessonCategory.COMBINATIONAL)
         vm1.startCopyProject("Half Adder", "M|NORMAL\n")
+        vm1.startRenameProject("Old Name", "M|NORMAL\n", isPublic = true)
+        vm1.preparePendingRename("New Name")
         vm1.setDeletedSnapshot(DeletedProjectSnapshot("Old Circuit", "M|FULL\n", isPublic = true))
 
         val vmRecreated = HomeViewModel(handle)
@@ -106,7 +108,13 @@ class ViewModelStateTest {
         assertEquals("encoder", state.searchQuery)
         assertEquals(LessonCategory.COMBINATIONAL, state.selectedLearnCategory)
         assertEquals("Half Adder" to "M|NORMAL\n", state.copySourceProject)
+        assertEquals(Triple("Old Name", "M|NORMAL\n", true), state.renameSourceProject)
+        assertEquals("New Name", state.pendingRenameNewName)
         assertEquals(DeletedProjectSnapshot("Old Circuit", "M|FULL\n", true), state.deletedSnapshot)
+
+        vmRecreated.clearRenameProject()
+        assertEquals(null, vmRecreated.uiState.value.renameSourceProject)
+        assertEquals("", vmRecreated.uiState.value.pendingRenameNewName)
     }
 
     @Test

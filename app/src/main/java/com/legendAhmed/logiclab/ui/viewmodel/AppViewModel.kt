@@ -29,6 +29,7 @@ import kotlinx.coroutines.withContext
 enum class PendingFileAction {
     HOME_CREATE_PROJECT,
     HOME_COPY_PROJECT,
+    HOME_RENAME_PROJECT,
     HOME_RESTORE_DELETED,
     EDITOR_SAVE_CURRENT,
     EDITOR_SAVE_NAMED,

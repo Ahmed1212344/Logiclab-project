@@ -1079,6 +1079,70 @@ class Store(private val ctx: Context) {
         }
     }
 
+    /**
+     * Renames a saved circuit in place, preserving its list order and public visibility flag.
+     * Returns false if the user lacks save/edit permission or the new name is blank.
+     */
+    fun rename(oldName: String, newName: String, data: String, isPublic: Boolean): Boolean {
+        val perms = effectivePermissions()
+        if (!perms.canSaveProject || !perms.canEditCircuit) return false
+        val trimmedNew = newName.trim()
+        if (trimmedNew.isEmpty()) return false
+        if (trimmedNew == oldName) return true
+
+        val pfx = prefix()
+        val updatedList = dsNames().map { if (it == oldName) trimmedNew else it }.toMutableList()
+        if (trimmedNew !in updatedList) updatedList.add(0, trimmedNew)
+        val joined = updatedList.distinct().joinToString("\n")
+        val namesKey = "${pfx}names"
+        val oldDataKey = "${pfx}p_$oldName"
+        val newDataKey = "${pfx}p_$trimmedNew"
+        val oldPubKey = "${pfx}pub_$oldName"
+        val newPubKey = "${pfx}pub_$trimmedNew"
+
+        snapshot[namesKey] = joined
+        snapshot.remove(oldDataKey)
+        snapshot[newDataKey] = data
+        snapshot.remove(oldPubKey)
+        if (isPublic) snapshot[newPubKey] = true
+        enqueueEdit {
+            this[stringPreferencesKey(namesKey)] = joined
+            remove(stringPreferencesKey(oldDataKey))
+            this[stringPreferencesKey(newDataKey)] = data
+            remove(booleanPreferencesKey(oldPubKey))
+            if (isPublic) this[booleanPreferencesKey(newPubKey)] = true
+        }
+
+        if (storageMode() == StorageMode.EXTERNAL && hasValidExternalFolderPermission()) {
+            val raw = externalTreeUri()
+            val treeUri = raw?.let { runCatching { Uri.parse(it) }.getOrNull() }
+            if (treeUri != null) {
+                val safeFileName = trimmedNew.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "circuit" }
+                val mdContent = formatCircuitMarkdown(trimmedNew, data, currentUser() ?: "Guest")
+                val existingOld = externalEntries().firstOrNull { it.first == oldName }?.second
+                if (existingOld != null) {
+                    val renamedUri = runCatching {
+                        DocumentsContract.renameDocument(ctx.contentResolver, existingOld, "$safeFileName.md")
+                    }.getOrNull()
+                    if (renamedUri != null) {
+                        writeTextToUri(renamedUri, mdContent)
+                    } else {
+                        val fallbackUri = runCatching {
+                            val treeDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                            val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId)
+                            DocumentsContract.createDocument(ctx.contentResolver, parentUri, "text/markdown", "$safeFileName.md")
+                        }.getOrNull()
+                        if (fallbackUri != null) {
+                            writeTextToUri(fallbackUri, mdContent)
+                            runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, existingOld) }
+                        }
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     // --- 3. 8-Character Share Key Export / Import (XXXX-XXXX) ---
     fun exportWithKey(data: String): String {
         val json = JSONObject(dsString("shared_circuits_json", "{}") ?: "{}")
