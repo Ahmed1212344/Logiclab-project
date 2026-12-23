@@ -142,6 +142,9 @@ interface AppStrings {
     val categoryAll: String
     val categoryCombinational: String
     val categorySequential: String
+    val categoryRegisters: String
+    val categoryCounters: String
+    val categoryMemory: String
     val categoryElectronics: String
     val signInBtn: String
     val externalSub: (String) -> String
@@ -228,6 +231,7 @@ interface AppStrings {
     val copiedGroupToast: (Int, Int) -> String
     val addElementTitle: String
     val groupGates: String
+    val groupBlocks: String
     val groupInputs: String
     val groupOutputs: String
     val groupPower: String
@@ -504,6 +508,9 @@ fun LessonCategory.localizedLabel(s: AppStrings): String = when (this) {
     LessonCategory.ALL -> s.categoryAll
     LessonCategory.COMBINATIONAL -> s.categoryCombinational
     LessonCategory.SEQUENTIAL -> s.categorySequential
+    LessonCategory.REGISTERS -> s.categoryRegisters
+    LessonCategory.COUNTERS -> s.categoryCounters
+    LessonCategory.MEMORY -> s.categoryMemory
     LessonCategory.ELECTRONICS -> s.categoryElectronics
 }
 
@@ -513,6 +520,12 @@ fun Kind.localizedLabel(s: AppStrings): String = if (!s.isArabic) label else whe
     Kind.CLOCK -> "نبض ساعة"
     Kind.LAMP -> "مصباح"
     Kind.HEX -> "شاشة Hex"
+    Kind.D_FF -> "قلاب D"
+    Kind.T_FF -> "قلاب T"
+    Kind.JK_FF -> "قلاب JK"
+    Kind.BC -> "خلية BC"
+    Kind.DEC24 -> "مفكك 2×4"
+    Kind.ROM24 -> "ذاكرة ROM"
     Kind.BATTERY -> "بطارية"
     Kind.RESISTOR -> "مقاومة"
     Kind.DIODE -> "ثنائي"
@@ -522,6 +535,7 @@ fun Kind.localizedLabel(s: AppStrings): String = if (!s.isArabic) label else whe
 
 fun paletteGroupLabel(group: String, s: AppStrings): String = when (group) {
     "Gates" -> s.groupGates
+    "Blocks" -> s.groupBlocks
     "Inputs" -> s.groupInputs
     "Outputs" -> s.groupOutputs
     "Power" -> s.groupPower
@@ -565,7 +579,7 @@ fun Lesson.localizedName(s: AppStrings): String = if (!s.isArabic) name else whe
     "PARALLEL2" -> "مفاتيح على التوازي (OR)"
     "POWAND" -> "دارة AND مغذاة"
     "POWANDSWP2" -> "دارة AND مع مفتاح 2p"
-    else -> name
+    else -> curriculumLocalizedNameAr(key) ?: name
 }
 
 fun Lesson.localizedIdea(s: AppStrings): String = if (!s.isArabic) idea else when (key) {
@@ -604,5 +618,5 @@ fun Lesson.localizedIdea(s: AppStrings): String = if (!s.isArabic) idea else whe
     "PARALLEL2" -> "مفتاحان موصولان على التوازي: يضيء الـ LED عند إغلاق أيّ من المفتاحين."
     "POWAND" -> "في الوضع الكامل تحتاج الدارة إلى تغذية: Battery+ على الطرف 14 (VCC) و GND على الطرف 7."
     "POWANDSWP2" -> "في الوضع الكامل تستخدم الدارة مفاتيح ثنائية مع مقاومات سحب لأسفل 330Ω نحو GND."
-    else -> idea
+    else -> curriculumLocalizedIdeaAr(key) ?: idea
 }

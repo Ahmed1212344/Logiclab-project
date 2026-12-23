@@ -118,6 +118,9 @@ object ArStrings : AppStrings {
     override val categoryAll = "الكل"
     override val categoryCombinational = "التوافقية"
     override val categorySequential = "التتابعية"
+    override val categoryRegisters = "المسجلات"
+    override val categoryCounters = "العدادات"
+    override val categoryMemory = "الذاكرة"
     override val categoryElectronics = "الإلكترونيات"
     override val signInBtn = "تسجيل الدخول"
     override val externalSub: (String) -> String = { f -> "مجلد خارجي: $f" }
@@ -202,6 +205,7 @@ object ArStrings : AppStrings {
     override val copiedGroupToast: (Int, Int) -> String = { n, w -> if (w > 0) "تم نسخ $n عناصر و $w أسلاك" else "تم نسخ $n عناصر" }
     override val addElementTitle = "إضافة عنصر"
     override val groupGates = "البوابات"
+    override val groupBlocks = "الوحدات"
     override val groupInputs = "المدخلات"
     override val groupOutputs = "المخرجات"
     override val groupPower = "الطاقة"

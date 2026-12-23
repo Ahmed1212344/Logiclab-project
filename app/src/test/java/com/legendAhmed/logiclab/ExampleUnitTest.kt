@@ -84,10 +84,13 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun learnLessons_all35BuildNonEmptyWiredCircuitsAcrossCategories() {
-        assertEquals(35, lessons.size)
+    fun learnLessons_all60BuildNonEmptyWiredCircuitsAcrossCategories() {
+        assertEquals(60, lessons.size)
         assertTrue(lessons.any { it.category == LessonCategory.COMBINATIONAL && it.key == "ENC42" })
         assertTrue(lessons.any { it.category == LessonCategory.SEQUENTIAL })
+        assertTrue(lessons.any { it.category == LessonCategory.REGISTERS })
+        assertTrue(lessons.any { it.category == LessonCategory.COUNTERS })
+        assertTrue(lessons.any { it.category == LessonCategory.MEMORY })
         assertEquals(11, lessons.count { it.category == LessonCategory.ELECTRONICS })
         lessons.forEach { lesson ->
             val c = Circuit()

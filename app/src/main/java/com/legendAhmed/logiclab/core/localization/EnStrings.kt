@@ -118,6 +118,9 @@ object EnStrings : AppStrings {
     override val categoryAll = "All"
     override val categoryCombinational = "Combinational"
     override val categorySequential = "Sequential"
+    override val categoryRegisters = "Registers"
+    override val categoryCounters = "Counters"
+    override val categoryMemory = "Memory"
     override val categoryElectronics = "Electronics"
     override val signInBtn = "Sign In"
     override val externalSub: (String) -> String = { f -> "External: $f" }
@@ -202,6 +205,7 @@ object EnStrings : AppStrings {
     override val copiedGroupToast: (Int, Int) -> String = { n, w -> if (w > 0) "Copied $n elements & $w wires" else "Copied $n elements" }
     override val addElementTitle = "Add element"
     override val groupGates = "Gates"
+    override val groupBlocks = "Blocks"
     override val groupInputs = "Inputs"
     override val groupOutputs = "Outputs"
     override val groupPower = "Power"

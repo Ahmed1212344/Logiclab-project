@@ -56,6 +56,7 @@ fun buildTruthTable(
     }
     val outNames = outs.mapIndexed { i, n -> n.label.ifBlank { "Y${i + 1}" } }
     val saved = ins.map { it.on }
+    val savedBlocks = c.nodes.filter { it.kind.isStatefulBlock }.map { Triple(it, it.memState, it.prevClk) }
     val rows = ArrayList<List<String>>(rowCount)
 
     for (offset in 0 until rowCount) {
@@ -71,6 +72,10 @@ fun buildTruthTable(
     }
 
     ins.forEachIndexed { i, n -> n.on = saved[i] }
+    savedBlocks.forEach { (node, st, prev) ->
+        node.memState = st
+        node.prevClk = prev
+    }
     c.settle()
     return TTResult(null, inNames + outNames, ins.size, rows, totalRows)
 }

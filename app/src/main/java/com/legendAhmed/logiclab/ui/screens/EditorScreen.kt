@@ -153,8 +153,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.delay
 
-private val NORMAL_PALETTE_GROUPS = listOf("Gates", "Inputs", "Outputs")
-private val FULL_PALETTE_GROUPS = listOf("Gates", "Inputs", "Outputs", "Power", "Parts")
+private val NORMAL_PALETTE_GROUPS = listOf("Gates", "Blocks", "Inputs", "Outputs")
+private val FULL_PALETTE_GROUPS = listOf("Gates", "Blocks", "Inputs", "Outputs", "Power", "Parts")
 
 /* ============================ Schematic Editor ============================ */
 @Composable

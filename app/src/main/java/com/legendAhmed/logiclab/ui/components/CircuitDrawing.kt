@@ -19,6 +19,7 @@ import com.legendAhmed.logiclab.core.model.Dim
 import com.legendAhmed.logiclab.core.model.Kind
 import com.legendAhmed.logiclab.core.model.Mode
 import com.legendAhmed.logiclab.core.model.Node
+import com.legendAhmed.logiclab.core.model.ROM24_TABLE
 import com.legendAhmed.logiclab.core.model.Role
 import com.legendAhmed.logiclab.core.model.formatValue
 import com.legendAhmed.logiclab.core.simulation.Circuit
@@ -280,6 +281,104 @@ fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal, selected
                 drawRoundRect(if (n.on && !selected) pal.signalHigh else border, tl, Size(w, h), CORNER_4, style = Stroke(bw))
                 drawLabel(tm, if (n.on) "ON" else "OFF", center, 12.5f, if (n.on) Color.White else pal.ink, mono = true)
             }
+            k.isFlipFlop -> {
+                drawRoundRect(pal.card, tl, Size(w, h), CORNER_4)
+                drawRoundRect(border, tl, Size(w, h), CORNER_4, style = Stroke(bw))
+                val clkPin = if (k == Kind.JK_FF) 2 else 1
+                val clkY = oy + Dim.local(k, clkPin).y
+                val notch = scratchPath.apply {
+                    reset()
+                    moveTo(ox, clkY - 5f)
+                    lineTo(ox + 7f, clkY)
+                    lineTo(ox, clkY + 5f)
+                }
+                drawPath(notch, border, style = STROKE_NOTCH)
+                val title = when (k) {
+                    Kind.D_FF -> "D"
+                    Kind.T_FF -> "T"
+                    else -> "JK"
+                }
+                drawLabel(tm, title, Offset(center.x, oy + 12f), 11f, pal.primary, mono = true)
+                drawLabel(tm, n.memState.toString(), Offset(center.x + 2f, center.y + 4f), 15f, if (n.memState == 1) pal.signalHigh else pal.sub, mono = true)
+                for (i in 0 until Dim.pinCount(k)) {
+                    val p = Dim.local(k, i)
+                    val pname = Dim.pinName(k, i)
+                    val isOut = Dim.isOutputPin(k, i)
+                    val col = if (n.hi[i]) pal.signalHigh else if (isOut) pal.primary else pal.sub
+                    val labelX = if (isOut) ox + w - 5f else if (i == clkPin) ox + 9f else ox + 5f
+                    drawLabel(tm, pname, Offset(labelX, oy + p.y), 7.5f, col, if (isOut) 1 else -1, bold = isOut, mono = true)
+                }
+            }
+            k == Kind.BC -> {
+                val fill = if (n.hi[1]) pal.card else pal.bg
+                drawRoundRect(fill, tl, Size(w, h), CORNER_4)
+                drawRoundRect(if (n.hi[1] && !selected) pal.primary else border, tl, Size(w, h), CORNER_4, style = Stroke(bw))
+                drawLabel(tm, "BC", Offset(center.x, center.y - 8f), 10.5f, pal.ink, mono = true)
+                val bitColor = if (n.memState == 1) pal.signalHigh else pal.sub
+                drawLabel(tm, n.memState.toString(), Offset(center.x, center.y + 8f), 13f, bitColor, mono = true)
+                drawLabel(tm, "SEL", Offset(center.x, oy + 8f), 6.8f, if (n.hi[1]) pal.signalHigh else pal.sub, mono = true)
+                drawLabel(tm, "R/W", Offset(center.x, oy + h - 8f), 6.8f, if (n.hi[2]) pal.primary else pal.sub, mono = true)
+                drawLabel(tm, "I", Offset(ox + 6f, center.y), 7f, pal.sub, -1, mono = true)
+                drawLabel(tm, "O", Offset(ox + w - 6f, center.y), 7f, if (n.hi[3]) pal.signalHigh else pal.sub, 1, mono = true)
+            }
+            k == Kind.DEC24 -> {
+                drawRoundRect(pal.card, tl, Size(w, h), CORNER_4)
+                drawRoundRect(border, tl, Size(w, h), CORNER_4, style = Stroke(bw))
+                drawLabel(tm, "2×4", Offset(center.x, oy + 11f), 9f, pal.primary, mono = true)
+                drawLabel(tm, "DEC", Offset(center.x, oy + h - 10f), 8f, pal.sub, mono = true)
+                for (i in 0 until 7) {
+                    val p = Dim.local(k, i)
+                    val isOut = i >= 3
+                    val col = if (n.hi[i]) pal.signalHigh else pal.sub
+                    drawLabel(
+                        tm,
+                        Dim.pinName(k, i),
+                        Offset(if (isOut) ox + w - 5f else ox + 5f, oy + p.y),
+                        7.2f,
+                        col,
+                        if (isOut) 1 else -1,
+                        bold = n.hi[i],
+                        mono = true
+                    )
+                }
+            }
+            k == Kind.ROM24 -> {
+                drawRoundRect(pal.card, tl, Size(w, h), CORNER_4)
+                drawRoundRect(border, tl, Size(w, h), CORNER_4, style = Stroke(bw))
+                drawLabel(tm, "ROM 2×4", Offset(center.x, oy + 9f), 8.2f, pal.primary, mono = true)
+                val gridLeft = ox + 19f
+                val gridRight = ox + w - 19f
+                val gridTop = oy + 20f
+                val rowStep = 20f
+                val colStep = (gridRight - gridLeft) / 3f
+                // Horizontal word lines (W0..W3)
+                for (r in 0..3) {
+                    val ry = gridTop + r * rowStep
+                    val rowCol = if (n.hi[r]) pal.signalHigh else pal.border
+                    drawLine(rowCol, Offset(ox + 2f, ry), Offset(gridRight + 3f, ry), if (n.hi[r]) 2.0f else 1.1f)
+                    drawLabel(tm, "W$r", Offset(ox + 4f, ry - 6f), 6.2f, if (n.hi[r]) pal.signalHigh else pal.sub, -1, mono = true)
+                }
+                // Vertical OR-gate bit lines (A3..A0)
+                for (cIdx in 0..3) {
+                    val cxLine = gridLeft + cIdx * colStep
+                    val outPin = 4 + cIdx
+                    val colLine = if (n.hi[outPin]) pal.signalHigh else pal.border
+                    drawLine(colLine, Offset(cxLine, gridTop - 4f), Offset(cxLine, gridTop + 3 * rowStep + 4f), if (n.hi[outPin]) 2.0f else 1.1f)
+                    drawLabel(tm, "A${3 - cIdx}", Offset(ox + w - 4f, gridTop + cIdx * rowStep), 6.8f, if (n.hi[outPin]) pal.signalHigh else pal.sub, 1, mono = true)
+                }
+                // Programmed fuse connection dots
+                for (r in 0..3) {
+                    val ry = gridTop + r * rowStep
+                    for (cIdx in 0..3) {
+                        val mask = 1 shl (3 - cIdx)
+                        if ((ROM24_TABLE[r] and mask) != 0) {
+                            val cxDot = gridLeft + cIdx * colStep
+                            drawCircle(if (n.hi[r]) pal.signalHigh else pal.ink, 3.0f, Offset(cxDot, ry))
+                        }
+                    }
+                }
+                drawLabel(tm, "FUSE MATRIX", Offset(center.x, oy + h - 8f), 6.0f, pal.sub, mono = true)
+            }
             else -> { // NPN / PNP
                 drawRoundRect(pal.card, tl, Size(w, h), CORNER_4)
                 drawRoundRect(border, tl, Size(w, h), CORNER_4, style = Stroke(bw))
@@ -307,7 +406,9 @@ fun DrawScope.drawNode(n: Node, c: Circuit, tm: TextMeasurer, pal: Pal, selected
         }
         drawCircle(pal.card, 5.5f, p)
         drawCircle(if (n.hi[i]) pal.signalHigh else pal.low, 4f, p)
-        if (k.isIC && !power && role == Role.OUT) drawCircle(pal.primary, 6.8f, p, style = STROKE_OUT_PIN)
+        if ((k.isIC && !power && role == Role.OUT) || Dim.isOutputPin(k, i)) {
+            drawCircle(pal.primary, 6.8f, p, style = STROKE_OUT_PIN)
+        }
     }
 
     if (n.label.isNotBlank()) {

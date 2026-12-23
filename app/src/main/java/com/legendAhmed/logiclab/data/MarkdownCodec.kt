@@ -131,6 +131,12 @@ fun formatCircuitMarkdown(projectName: String, rawNetlist: String, author: Strin
         Kind.XNOR -> "74266 Quad 2-Input XNOR IC (output HIGH when both inputs match)"
         Kind.NOT -> "7404 Hex Inverter IC (6 independent NOT gates inverting each input)"
         Kind.BUF -> "7407 Hex Buffer IC (6 non-inverting drivers passing input to output)"
+        Kind.D_FF -> "Rising-edge D Flip-Flop storing D on ↑CLK with async active-HIGH CLR"
+        Kind.T_FF -> "Rising-edge T Flip-Flop toggling Q when T=1 on ↑CLK with async active-HIGH CLR"
+        Kind.JK_FF -> "Rising-edge JK Flip-Flop (Hold, Set, Reset, Toggle) with async active-HIGH CLR"
+        Kind.BC -> "RAM Binary Cell: SEL + R/W (1=Read, 0=Write) controls 1-bit storage"
+        Kind.DEC24 -> "2×4 active-HIGH Decoder with Enable (EN) selecting one word line W0..W3"
+        Kind.ROM24 -> "2×4 fixed fuse-matrix ROM outputting A3..A0"
     }
 
     fun isIcWiredForPower(ic: Node): Boolean {

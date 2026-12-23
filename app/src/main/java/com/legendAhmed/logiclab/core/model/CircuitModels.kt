@@ -41,6 +41,14 @@ enum class Kind(val label: String, val group: String, val chip: String = "") {
     LAMP("Lamp", "Outputs"),
     HEX("Hex", "Outputs"),
 
+    // Dedicated sequential & memory blocks
+    D_FF("D-FF", "Blocks"),
+    T_FF("T-FF", "Blocks"),
+    JK_FF("JK-FF", "Blocks"),
+    BC("BC", "Blocks"),
+    DEC24("DEC 2×4", "Blocks"),
+    ROM24("ROM 2×4", "Blocks"),
+
     // Full mode only
     BATTERY("Battery", "Power"),
     GND("GND", "Power"),
@@ -51,9 +59,18 @@ enum class Kind(val label: String, val group: String, val chip: String = "") {
     SPST("Switch 2p", "Parts");
 
     val isIC: Boolean get() = group == "Gates"
+    val isBlock: Boolean get() = group == "Blocks"
+    val isFlipFlop: Boolean get() = this == D_FF || this == T_FF || this == JK_FF
+    val isStatefulBlock: Boolean get() = isFlipFlop || this == BC
     val isSource: Boolean get() = this == SWITCH || this == BUTTON || this == CLOCK
     val fullOnly: Boolean get() = group == "Power" || group == "Parts"
 }
+
+/**
+ * Pre-programmed 4-word × 4-bit ROM lookup table (A3..A0):
+ * 00 -> 0110, 01 -> 1101, 10 -> 0101, 11 -> 0010.
+ */
+val ROM24_TABLE = intArrayOf(0b0110, 0b1101, 0b0101, 0b0010)
 
 fun defaultValue(k: Kind): Float = when (k) {
     Kind.BATTERY -> 5f
@@ -134,6 +151,9 @@ class Node(val id: Int, val kind: Kind, x: Float, y: Float, label: String = "") 
     // Results written by the simulator (the canvas redraws when Circuit.tick changes)
     var hi = BooleanArray(Dim.pinCount(kind))
     val memo = BooleanArray(14)      // remembered IC outputs (this is what makes latches work)
+    var memState by mutableStateOf(0) // stored bit for D_FF / T_FF / JK_FF / BC blocks
+    var prevClk = false              // previous clock level for rising-edge detection
+    var clkBootstrapped = false      // true after initial power-on clock level is sampled
     var j1 = false                   // diode / LED / base-emitter junction conducting
     var lit = false
     var burnt = false
@@ -153,7 +173,8 @@ data class CopiedNodeTemplate(
     val label: String,
     val on: Boolean,
     val value: Float,
-    val roles: List<Role>
+    val roles: List<Role>,
+    val memState: Int = 0
 )
 
 data class CopiedWireTemplate(
@@ -174,6 +195,9 @@ data class CopiedGroup(
 object Dim {
     fun w(k: Kind): Float = when {
         k.isIC -> 100f
+        k == Kind.D_FF || k == Kind.T_FF || k == Kind.JK_FF -> 64f
+        k == Kind.BC || k == Kind.DEC24 -> 68f
+        k == Kind.ROM24 -> 84f
         k == Kind.HEX -> 64f
         k == Kind.BATTERY -> 64f
         k == Kind.GND -> 40f
@@ -185,6 +209,11 @@ object Dim {
 
     fun h(k: Kind): Float = when {
         k.isIC -> 132f
+        k == Kind.D_FF || k == Kind.T_FF -> 80f
+        k == Kind.JK_FF -> 88f
+        k == Kind.BC -> 68f
+        k == Kind.DEC24 -> 96f
+        k == Kind.ROM24 -> 104f
         k == Kind.HEX -> 84f
         k == Kind.BATTERY -> 44f
         k == Kind.GND -> 40f
@@ -196,18 +225,42 @@ object Dim {
 
     fun pinCount(k: Kind): Int = when {
         k.isIC -> 14
+        k == Kind.D_FF || k == Kind.T_FF -> 5
+        k == Kind.JK_FF -> 6
+        k == Kind.BC -> 4
+        k == Kind.DEC24 -> 7
+        k == Kind.ROM24 -> 8
         k == Kind.HEX -> 4
         k == Kind.LAMP || k == Kind.BATTERY || k == Kind.RESISTOR || k == Kind.DIODE || k == Kind.SPST -> 2
         k == Kind.NPN || k == Kind.PNP -> 3
         else -> 1
     }
 
+    fun isOutputPin(k: Kind, i: Int): Boolean = when (k) {
+        Kind.D_FF, Kind.T_FF -> i == 3 || i == 4
+        Kind.JK_FF -> i == 4 || i == 5
+        Kind.BC -> i == 3
+        Kind.DEC24 -> i >= 3
+        Kind.ROM24 -> i >= 4
+        else -> false
+    }
+
     fun rw(n: Node): Float = if (n.rot % 2 == 1) h(n.kind) else w(n.kind)
     fun rh(n: Node): Float = if (n.rot % 2 == 1) w(n.kind) else h(n.kind)
 
-    /** Base side before rotation: (-1, 0) left, (1, 0) right, (0, -1) top */
+    /** Base side before rotation: (-1, 0) left, (1, 0) right, (0, -1) top, (0, 1) bottom */
     private fun baseDir(k: Kind, i: Int): Pair<Int, Int> = when {
         k.isIC -> if (i < 7) (-1 to 0) else (1 to 0)
+        k == Kind.D_FF || k == Kind.T_FF -> if (i < 3) (-1 to 0) else (1 to 0)
+        k == Kind.JK_FF -> if (i < 4) (-1 to 0) else (1 to 0)
+        k == Kind.BC -> when (i) {
+            0 -> (-1 to 0)
+            1 -> (0 to -1)
+            2 -> (0 to 1)
+            else -> (1 to 0)
+        }
+        k == Kind.DEC24 -> if (i < 3) (-1 to 0) else (1 to 0)
+        k == Kind.ROM24 -> if (i < 4) (-1 to 0) else (1 to 0)
         k.isSource -> (1 to 0)
         k == Kind.LAMP -> if (i == 0) (-1 to 0) else (1 to 0)
         k == Kind.HEX -> (-1 to 0)
@@ -233,6 +286,38 @@ object Dim {
         val h = h(k)
         return when {
             k.isIC -> if (i < 7) Offset(0f, 18f + i * 16f) else Offset(w, 18f + (13 - i) * 16f)
+            k == Kind.D_FF || k == Kind.T_FF -> when (i) {
+                0 -> Offset(0f, 18f)
+                1 -> Offset(0f, 40f)
+                2 -> Offset(0f, 62f)
+                3 -> Offset(w, 24f)
+                else -> Offset(w, 56f)
+            }
+            k == Kind.JK_FF -> when (i) {
+                0 -> Offset(0f, 16f)
+                1 -> Offset(0f, 36f)
+                2 -> Offset(0f, 56f)
+                3 -> Offset(0f, 74f)
+                4 -> Offset(w, 26f)
+                else -> Offset(w, 62f)
+            }
+            k == Kind.BC -> when (i) {
+                0 -> Offset(0f, h / 2f)
+                1 -> Offset(w / 2f, 0f)
+                2 -> Offset(w / 2f, h)
+                else -> Offset(w, h / 2f)
+            }
+            k == Kind.DEC24 -> when (i) {
+                0 -> Offset(0f, 20f)
+                1 -> Offset(0f, 44f)
+                2 -> Offset(0f, 72f)
+                else -> Offset(w, 18f + (i - 3) * 20f)
+            }
+            k == Kind.ROM24 -> if (i < 4) {
+                Offset(0f, 20f + i * 20f)
+            } else {
+                Offset(w, 20f + (i - 4) * 20f)
+            }
             k.isSource -> Offset(w, h / 2f)
             k == Kind.LAMP -> if (i == 0) Offset(0f, h / 2f) else Offset(w, h / 2f)
             k == Kind.HEX -> Offset(0f, h * (i + 1) / 5f)
@@ -263,6 +348,12 @@ object Dim {
 
     fun pinName(k: Kind, i: Int): String = when {
         k.isIC -> (i + 1).toString()
+        k == Kind.D_FF -> listOf("D", "CLK", "CLR", "Q", "Q'").getOrElse(i) { "" }
+        k == Kind.T_FF -> listOf("T", "CLK", "CLR", "Q", "Q'").getOrElse(i) { "" }
+        k == Kind.JK_FF -> listOf("J", "K", "CLK", "CLR", "Q", "Q'").getOrElse(i) { "" }
+        k == Kind.BC -> listOf("IN", "SEL", "R/W", "OUT").getOrElse(i) { "" }
+        k == Kind.DEC24 -> listOf("A1", "A0", "EN", "W0", "W1", "W2", "W3").getOrElse(i) { "" }
+        k == Kind.ROM24 -> listOf("W0", "W1", "W2", "W3", "A3", "A2", "A1", "A0").getOrElse(i) { "" }
         k == Kind.LAMP || k == Kind.BATTERY -> if (i == 0) "+" else "-"
         k == Kind.DIODE -> if (i == 0) "A" else "K"
         k == Kind.NPN || k == Kind.PNP -> when (i) {
@@ -339,7 +430,8 @@ fun serializeCopiedGroup(group: CopiedGroup): String = buildString {
             .append(encodeB64(n.label)).append('|')
             .append(if (n.on) 1 else 0).append('|')
             .append(n.value).append('|')
-            .append(rolesStr)
+            .append(rolesStr).append('|')
+            .append(n.memState)
             .append('\n')
     }
     group.wires.forEach { w ->
@@ -382,7 +474,8 @@ fun parseCopiedGroup(raw: String?): CopiedGroup? {
                             label = decodeB64(p[5]),
                             on = p[6] == "1",
                             value = p[7].toFloat(),
-                            roles = roles
+                            roles = roles,
+                            memState = p.getOrNull(9)?.toIntOrNull() ?: 0
                         )
                     )
                 }

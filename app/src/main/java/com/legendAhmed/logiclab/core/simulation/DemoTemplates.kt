@@ -292,7 +292,7 @@ val lessons = listOf(
         mode = Mode.FULL,
         category = LessonCategory.ELECTRONICS
     )
-)
+) + curriculumLessons
 
 /** Pin numbers for ICs are 1-based (as printed on a DIP-14 chip); other parts use 0-based pin indexes. */
 private fun Circuit.wire(a: Node, ap: Int, b: Node, bp: Int) {
@@ -302,6 +302,10 @@ private fun Circuit.wire(a: Node, ap: Int, b: Node, bp: Int) {
 fun buildDemo(c: Circuit, key: String) {
     c.clearAll()
     c.mode1 = lessons.firstOrNull { it.key == key }?.mode ?: Mode.NORMAL
+    if (buildCurriculumDemo(c, key)) {
+        c.settle()
+        return
+    }
     when (key) {
         "HALF" -> {
             val a = c.add(Kind.SWITCH, 10f, 60f, "A")

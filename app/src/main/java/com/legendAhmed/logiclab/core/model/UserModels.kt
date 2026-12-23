@@ -161,6 +161,9 @@ enum class LessonCategory {
     ALL,
     COMBINATIONAL,
     SEQUENTIAL,
+    REGISTERS,
+    COUNTERS,
+    MEMORY,
     ELECTRONICS
 }
 

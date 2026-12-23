@@ -13,6 +13,7 @@ import com.legendAhmed.logiclab.core.model.GateUnit
 import com.legendAhmed.logiclab.core.model.Kind
 import com.legendAhmed.logiclab.core.model.Mode
 import com.legendAhmed.logiclab.core.model.Node
+import com.legendAhmed.logiclab.core.model.ROM24_TABLE
 import com.legendAhmed.logiclab.core.model.Role
 import com.legendAhmed.logiclab.core.model.Wire
 import com.legendAhmed.logiclab.core.model.defaultValue
@@ -107,6 +108,7 @@ class Circuit {
         n.rot = template.rot
         n.on = template.on
         n.value = template.value
+        n.memState = template.memState
         if (template.kind.isIC && template.roles.size == 14) {
             for (i in 0 until 14) n.roles[i] = template.roles[i]
         }
@@ -137,7 +139,8 @@ class Circuit {
                 label = nd.label,
                 on = nd.on,
                 value = nd.value,
-                roles = if (nd.kind.isIC) nd.roles.toList() else emptyList()
+                roles = if (nd.kind.isIC) nd.roles.toList() else emptyList(),
+                memState = nd.memState
             )
         }
         val wireTemplates = wires.mapNotNull { w ->
@@ -162,6 +165,7 @@ class Circuit {
             n.rot = tpl.rot
             n.on = tpl.on
             n.value = tpl.value
+            n.memState = tpl.memState
             if (tpl.kind.isIC && tpl.roles.size == 14) {
                 for (i in 0 until 14) n.roles[i] = tpl.roles[i]
             }
@@ -245,55 +249,222 @@ class Circuit {
         for (w in wires) nets.union(key(w.a, w.ap), key(w.b, w.bp))
         val ics = nodes.filter { it.kind.isIC }
         val units = ics.associateWith { unitsOf(it) }
+        val ffs = nodes.filter { it.kind.isFlipFlop }
+        val bcs = nodes.filter { it.kind == Kind.BC }
+        val decs = nodes.filter { it.kind == Kind.DEC24 }
+        val roms = nodes.filter { it.kind == Kind.ROM24 }
 
         val high = HashSet<Int>()
+        fun isHigh(node: Node, pin: Int): Boolean = high.contains(nets.find(key(node.id, pin)))
+
         fun rebuildHighSet() {
             high.clear()
             for (n in nodes) {
-                if (n.kind.isSource && n.on) high.add(nets.find(key(n.id, 0)))
-                if (n.kind.isIC) {
-                    val us = units[n]!!
-                    for (u in us) if (n.memo[u.out]) high.add(nets.find(key(n.id, u.out)))
+                when {
+                    n.kind.isSource && n.on -> high.add(nets.find(key(n.id, 0)))
+                    n.kind.isIC -> {
+                        val us = units[n]!!
+                        for (u in us) if (n.memo[u.out]) high.add(nets.find(key(n.id, u.out)))
+                    }
+                    n.kind == Kind.D_FF || n.kind == Kind.T_FF -> {
+                        if (n.memState == 1) high.add(nets.find(key(n.id, 3)))
+                        else high.add(nets.find(key(n.id, 4)))
+                    }
+                    n.kind == Kind.JK_FF -> {
+                        if (n.memState == 1) high.add(nets.find(key(n.id, 4)))
+                        else high.add(nets.find(key(n.id, 5)))
+                    }
+                    n.kind == Kind.BC -> {
+                        if (n.memo[3]) high.add(nets.find(key(n.id, 3)))
+                    }
+                    n.kind == Kind.DEC24 -> {
+                        for (p in 3..6) if (n.memo[p]) high.add(nets.find(key(n.id, p)))
+                    }
+                    n.kind == Kind.ROM24 -> {
+                        for (p in 4..7) if (n.memo[p]) high.add(nets.find(key(n.id, p)))
+                    }
                 }
             }
         }
-        rebuildHighSet()
 
-        // Gates update in sequence so feedback circuits (latches/flip-flops) settle and hold state.
-        for (iter in 0 until 100) {
-            var changed = false
-            for (n in ics) {
-                val us = units[n]!!
-                for (u in us) {
-                    val v = evalGate(n.kind, u.ins) { high.contains(nets.find(key(n.id, it))) }
-                    if (v != n.memo[u.out]) {
-                        n.memo[u.out] = v
+        fun settleCombinationalAndClears(): Boolean {
+            var clearedAny = false
+            rebuildHighSet()
+            for (iter in 0 until 100) {
+                var changed = false
+                for (n in ics) {
+                    val us = units[n]!!
+                    for (u in us) {
+                        val v = evalGate(n.kind, u.ins) { isHigh(n, it) }
+                        if (v != n.memo[u.out]) {
+                            n.memo[u.out] = v
+                            changed = true
+                            rebuildHighSet()
+                        }
+                    }
+                }
+                for (d in decs) {
+                    val en = isHigh(d, 2)
+                    val sel = (if (isHigh(d, 0)) 2 else 0) or (if (isHigh(d, 1)) 1 else 0)
+                    for (w in 0..3) {
+                        val v = en && (w == sel)
+                        if (v != d.memo[3 + w]) {
+                            d.memo[3 + w] = v
+                            changed = true
+                            rebuildHighSet()
+                        }
+                    }
+                }
+                for (r in roms) {
+                    for (b in 0..3) {
+                        var v = false
+                        val bitMask = 1 shl (3 - b)
+                        for (w in 0..3) {
+                            if (isHigh(r, w) && (ROM24_TABLE[w] and bitMask) != 0) {
+                                v = true
+                                break
+                            }
+                        }
+                        if (v != r.memo[4 + b]) {
+                            r.memo[4 + b] = v
+                            changed = true
+                            rebuildHighSet()
+                        }
+                    }
+                }
+                for (bc in bcs) {
+                    val sel = isHigh(bc, 1)
+                    val rw = isHigh(bc, 2) // 1 = Read, 0 = Write
+                    if (sel && !rw) {
+                        val nextBit = if (isHigh(bc, 0)) 1 else 0
+                        if (nextBit != bc.memState) {
+                            bc.memState = nextBit
+                            changed = true
+                        }
+                    }
+                    val outVal = sel && rw && bc.memState == 1
+                    if (outVal != bc.memo[3]) {
+                        bc.memo[3] = outVal
                         changed = true
                         rebuildHighSet()
                     }
                 }
+                for (ff in ffs) {
+                    val clrPin = if (ff.kind == Kind.JK_FF) 3 else 2
+                    if (isHigh(ff, clrPin) && ff.memState != 0) {
+                        ff.memState = 0
+                        clearedAny = true
+                        changed = true
+                        rebuildHighSet()
+                    }
+                }
+                if (!changed) break
             }
-            if (!changed) break
+            return clearedAny
+        }
+
+        settleCombinationalAndClears()
+
+        // Multi-round rising-edge evaluation: snapshots inputs across all FFs that see an edge
+        // simultaneously (accurate synchronous shift registers & counters) while also propagating
+        // subsequent edges down ripple-counter chains and async MOD-N resets in one settle().
+        if (ffs.isNotEmpty()) {
+            // Sync initial clock levels on newly added/loaded FFs before detecting edges
+            // so steady-state Q'=1 signals do not trigger spurious power-on ripple toggles.
+            for (ff in ffs) {
+                if (!ff.clkBootstrapped) {
+                    val clkPin = if (ff.kind == Kind.JK_FF) 2 else 1
+                    ff.prevClk = isHigh(ff, clkPin)
+                    ff.clkBootstrapped = true
+                }
+            }
+            val prevMap = HashMap<Int, Boolean>(ffs.size)
+            for (ff in ffs) prevMap[ff.id] = ff.prevClk
+
+            val maxRounds = ffs.size + 4
+            for (round in 0 until maxRounds) {
+                val updates = ArrayList<Pair<Node, Int>>()
+                var anyEdge = false
+                for (ff in ffs) {
+                    val clkPin = if (ff.kind == Kind.JK_FF) 2 else 1
+                    val clrPin = if (ff.kind == Kind.JK_FF) 3 else 2
+                    val clkHigh = isHigh(ff, clkPin)
+                    val wasHigh = prevMap[ff.id] ?: false
+                    val rising = !wasHigh && clkHigh
+                    prevMap[ff.id] = clkHigh
+                    if (rising) {
+                        anyEdge = true
+                        val nextBit = if (isHigh(ff, clrPin)) {
+                            0
+                        } else when (ff.kind) {
+                            Kind.D_FF -> if (isHigh(ff, 0)) 1 else 0
+                            Kind.T_FF -> if (isHigh(ff, 0)) 1 - ff.memState else ff.memState
+                            Kind.JK_FF -> {
+                                val j = isHigh(ff, 0)
+                                val k = isHigh(ff, 1)
+                                when {
+                                    j && k -> 1 - ff.memState
+                                    j -> 1
+                                    k -> 0
+                                    else -> ff.memState
+                                }
+                            }
+                            else -> ff.memState
+                        }
+                        updates.add(ff to nextBit)
+                    }
+                }
+                if (!anyEdge) break
+                for ((ff, nextBit) in updates) ff.memState = nextBit
+                val clearedAny = settleCombinationalAndClears()
+                if (clearedAny) {
+                    // Resync clock history so async CLR transitions cannot trigger spurious ripple edges.
+                    for (ff in ffs) {
+                        val clkPin = if (ff.kind == Kind.JK_FF) 2 else 1
+                        prevMap[ff.id] = isHigh(ff, clkPin)
+                    }
+                }
+            }
+
+            for (ff in ffs) {
+                val clkPin = if (ff.kind == Kind.JK_FF) 2 else 1
+                ff.prevClk = isHigh(ff, clkPin)
+            }
         }
 
         for (n in nodes) {
-            for (i in n.hi.indices) n.hi[i] = high.contains(nets.find(key(n.id, i)))
+            for (i in n.hi.indices) n.hi[i] = isHigh(n, i)
             n.lit = n.kind == Kind.LAMP && n.hi[0]
             n.burnt = false
             if (n.kind == Kind.HEX) n.hexVal = hexOf(n)
         }
         val drivenHigh = HashSet<Int>()
         val drivenLow = HashSet<Int>()
+        fun recordDriver(node: Node, pin: Int, isOn: Boolean) {
+            val r = nets.find(key(node.id, pin))
+            if (isOn) drivenHigh.add(r) else drivenLow.add(r)
+        }
         for (n in nodes) {
-            if (n.kind.isSource) {
-                val r = nets.find(key(n.id, 0))
-                if (n.on) drivenHigh.add(r) else drivenLow.add(r)
-            } else if (n.kind.isIC) {
-                val us = units[n]!!
-                for (u in us) {
-                    val r = nets.find(key(n.id, u.out))
-                    if (n.memo[u.out]) drivenHigh.add(r) else drivenLow.add(r)
+            when {
+                n.kind.isSource -> recordDriver(n, 0, n.on)
+                n.kind.isIC -> {
+                    val us = units[n]!!
+                    for (u in us) recordDriver(n, u.out, n.memo[u.out])
                 }
+                n.kind == Kind.D_FF || n.kind == Kind.T_FF -> {
+                    recordDriver(n, 3, n.memState == 1)
+                    recordDriver(n, 4, n.memState == 0)
+                }
+                n.kind == Kind.JK_FF -> {
+                    recordDriver(n, 4, n.memState == 1)
+                    recordDriver(n, 5, n.memState == 0)
+                }
+                n.kind == Kind.BC -> {
+                    // Only drive when selected for read; otherwise Hi-Z for column OR bus.
+                    if (isHigh(n, 1) && isHigh(n, 2)) recordDriver(n, 3, n.memo[3])
+                }
+                n.kind == Kind.DEC24 -> for (p in 3..6) recordDriver(n, p, n.memo[p])
+                n.kind == Kind.ROM24 -> for (p in 4..7) recordDriver(n, p, n.memo[p])
             }
         }
         for (w in wires) {
@@ -465,6 +636,9 @@ class Circuit {
             val roles = if (n.kind.isIC) n.roles.joinToString("") { r -> r.ch.toString() } else "-"
             val lab = n.label.replace("|", " ").replace("\r", " ").replace("\n", " ")
             appendLine("N|${n.id}|${n.kind.name}|${n.x}|${n.y}|${if (n.on) 1 else 0}|${n.value}|$roles|${n.rot}|$lab")
+            if (n.kind.isStatefulBlock && n.memState != 0) {
+                appendLine("B|${n.id}|${n.memState}")
+            }
         }
         wires.forEach { appendLine("W|${it.a}|${it.ap}|${it.b}|${it.bp}") }
     }
@@ -519,6 +693,15 @@ class Circuit {
                         val b = p[3].toIntOrNull()
                         val bp = p[4].toIntOrNull()
                         if (a != null && ap != null && b != null && bp != null) wires.add(Wire(a, ap, b, bp))
+                    }
+                }
+                "B" -> {
+                    if (p.size >= 3) {
+                        val id = p[1].toIntOrNull()
+                        val st = p[2].toIntOrNull()
+                        if (id != null && st != null) {
+                            nodeMap[id]?.let { it.memState = st and 1 }
+                        }
                     }
                 }
                 else -> {}
