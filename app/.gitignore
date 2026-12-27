@@ -5,3 +5,5 @@
 /release/mapping.txt
 /debug/output-metadata.json
 /release/output-metadata.json
+/main/res/values/firebase_applet_config.xml
+/main/java/com/legendAhmed/logiclab/core/model/RemoteControlModels.kt
