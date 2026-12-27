@@ -188,7 +188,6 @@ app/src/main/java/com/legendAhmed/logiclab/
 3. **Private Maintainer Configuration (Owner Builds Only):**
 
    * Cloud backend configuration, security rules, and signing keystores are intentionally excluded from Git so public forks do not receive private credentials or backend architecture.
-   * For maintainer builds in Android Studio, keep your local gitignored config and signing keystore in place across `git pull` updates.
    * For repository CI builds, configure the required owner-only secrets.
 
 4. **Sync & Run:**
