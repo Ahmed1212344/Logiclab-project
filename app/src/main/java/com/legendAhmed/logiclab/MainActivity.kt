@@ -55,9 +55,12 @@ import com.legendAhmed.logiclab.core.model.AppPolicy
 import com.legendAhmed.logiclab.core.model.LocalEffectivePolicy
 import com.legendAhmed.logiclab.core.model.PolicyEvaluator
 import com.legendAhmed.logiclab.core.model.UserRole
+import com.legendAhmed.logiclab.data.AccountSyncRepository
 import com.legendAhmed.logiclab.data.RemoteControlRepository
 import com.legendAhmed.logiclab.data.attemptAutoSignIn
 import com.legendAhmed.logiclab.data.signOutGoogle
+import com.legendAhmed.logiclab.ui.AccountSyncController
+import com.legendAhmed.logiclab.ui.LocalAccountSync
 import com.legendAhmed.logiclab.ui.dialogs.FileSecurityPermissionDialog
 import com.legendAhmed.logiclab.ui.screens.AccessRestrictedScreen
 import com.legendAhmed.logiclab.ui.screens.DevConsoleScreen
@@ -169,6 +172,8 @@ fun App(appViewModel: AppViewModel) {
 
     val onGoogleSignOut: () -> Unit = {
         showDevConsole = false
+        store.onLocalMutation = null
+        appViewModel.logout()
         signOutGoogle(
             context = ctx,
             scope = authScope,
@@ -454,7 +459,6 @@ fun App(appViewModel: AppViewModel) {
                                 onRetry = onRetryPolicy,
                                 onSignOut = {
                                     onGoogleSignOut()
-                                    appViewModel.logout()
                                 }
                             )
                         }
@@ -686,7 +690,37 @@ fun App(appViewModel: AppViewModel) {
                         remoteVm.updateLocalUsername(state.activeUser.orEmpty())
                     }
 
-                    CompositionLocalProvider(LocalEffectivePolicy provides effectivePolicy) {
+                    val syncRepository = remember(activeFirebaseUser.uid) {
+                        AccountSyncRepository(appCtx)
+                    }
+                    val syncScope = rememberCoroutineScope()
+                    val accountSync = remember(activeFirebaseUser.uid, syncRepository) {
+                        AccountSyncController(
+                            uid = activeFirebaseUser.uid,
+                            repository = syncRepository,
+                            store = store,
+                            scope = syncScope,
+                            onSettingsSynced = { appViewModel.refreshAppearanceFromStore() }
+                        )
+                    }
+                    val canAttachSync = !state.isGuest &&
+                        !state.activeUser.isNullOrBlank() &&
+                        legacyAccountToMigrate == null
+                    DisposableEffect(accountSync, canAttachSync, state.activeUser) {
+                        if (canAttachSync) {
+                            accountSync.attachListeners()
+                        } else {
+                            accountSync.detach()
+                        }
+                        onDispose {
+                            accountSync.detach()
+                        }
+                    }
+
+                    CompositionLocalProvider(
+                        LocalEffectivePolicy provides effectivePolicy,
+                        LocalAccountSync provides if (canAttachSync) accountSync else null
+                    ) {
                         workspaceContent(remoteRepository) { remoteVm.refresh() }
                     }
                 }
@@ -707,7 +741,10 @@ fun App(appViewModel: AppViewModel) {
                         syncedFromCloud = false
                     )
                 }
-                CompositionLocalProvider(LocalEffectivePolicy provides cachedEffectivePolicy) {
+                CompositionLocalProvider(
+                    LocalEffectivePolicy provides cachedEffectivePolicy,
+                    LocalAccountSync provides null
+                ) {
                     workspaceContent(null) { }
                 }
             }

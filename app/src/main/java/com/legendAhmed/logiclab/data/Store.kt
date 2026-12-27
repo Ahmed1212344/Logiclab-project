@@ -18,6 +18,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.legendAhmed.logiclab.R
@@ -52,6 +53,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -72,6 +76,29 @@ class Store(private val ctx: Context) {
     private val readyDeferred = CompletableDeferred<Unit>()
 
     val isReady: Boolean get() = readyDeferred.isCompleted
+
+    @Volatile
+    var onLocalMutation: ((SyncMutation) -> Unit)? = null
+
+    private val _syncVersion = MutableStateFlow(0)
+    val syncVersion: StateFlow<Int> = _syncVersion.asStateFlow()
+
+    private fun bumpSyncVersion() {
+        _syncVersion.value = _syncVersion.value + 1
+    }
+
+    private fun emitMutation(mutation: SyncMutation) {
+        onLocalMutation?.invoke(mutation)
+    }
+
+    private fun dsLong(key: String, default: Long = 0L): Long =
+        (snapshot[key] as? Number)?.toLong() ?: default
+
+    private fun putLong(key: String, value: Long) {
+        snapshot[key] = value
+        val prefKey = longPreferencesKey(key)
+        writeChannel.trySend { this[prefKey] = value }
+    }
 
     suspend fun awaitReady() {
         readyDeferred.await()
@@ -1144,32 +1171,51 @@ class Store(private val ctx: Context) {
     private fun dsRead(name: String): String =
         dsString("${prefix()}p_$name", "") ?: ""
 
-    private fun dsSave(name: String, data: String) {
+    private fun dsSave(name: String, data: String, updatedAtMs: Long = System.currentTimeMillis()) {
         val pfx = prefix()
         val list = dsNames().toMutableList()
         if (name !in list) list.add(0, name)
         val joined = list.joinToString("\n")
         val namesKey = "${pfx}names"
         val dataKey = "${pfx}p_$name"
+        val tsKey = "${pfx}ts_$name"
         snapshot[namesKey] = joined
         snapshot[dataKey] = data
+        snapshot[tsKey] = updatedAtMs
         enqueueEdit {
             this[stringPreferencesKey(namesKey)] = joined
             this[stringPreferencesKey(dataKey)] = data
+            this[longPreferencesKey(tsKey)] = updatedAtMs
         }
     }
 
-    private fun dsDelete(name: String) {
+    private fun dsDelete(name: String, deletedAtMs: Long = System.currentTimeMillis()) {
         val pfx = prefix()
         val joined = dsNames().filter { it != name }.joinToString("\n")
         val namesKey = "${pfx}names"
         val dataKey = "${pfx}p_$name"
+        val pubKey = "${pfx}pub_$name"
+        val tsKey = "${pfx}ts_$name"
         snapshot[namesKey] = joined
         snapshot.remove(dataKey)
+        snapshot.remove(pubKey)
+        snapshot[tsKey] = deletedAtMs
         enqueueEdit {
             this[stringPreferencesKey(namesKey)] = joined
             remove(stringPreferencesKey(dataKey))
+            remove(booleanPreferencesKey(pubKey))
+            this[longPreferencesKey(tsKey)] = deletedAtMs
         }
+    }
+
+    fun projectUpdatedAtMs(name: String): Long = dsLong("${prefix()}ts_$name", 0L)
+
+    /**
+     * Saves a default starter circuit locally with timestamp 1L and no cloud push,
+     * so cloud-synced projects and deletions always take precedence on a fresh device.
+     */
+    fun saveSeedDemo(name: String, data: String) {
+        dsSave(name, data, updatedAtMs = 1L)
     }
 
     fun names(): List<String> {
@@ -1216,7 +1262,16 @@ class Store(private val ctx: Context) {
         if (!perms.canSaveProject || !perms.canEditCircuit) {
             return false
         }
-        dsSave(name, data)
+        val nowMs = System.currentTimeMillis()
+        dsSave(name, data, nowMs)
+        emitMutation(
+            SyncMutation.ProjectSaved(
+                name = name,
+                data = data,
+                isPublic = isProjectPublic(name),
+                updatedAtMs = nowMs
+            )
+        )
         if (storageMode() == StorageMode.EXTERNAL && hasValidExternalFolderPermission()) {
             val raw = externalTreeUri() ?: return true
             val treeUri = runCatching { Uri.parse(raw) }.getOrNull() ?: return true
@@ -1236,7 +1291,9 @@ class Store(private val ctx: Context) {
     }
 
     fun delete(name: String) {
-        dsDelete(name)
+        val nowMs = System.currentTimeMillis()
+        dsDelete(name, nowMs)
+        emitMutation(SyncMutation.ProjectDeleted(name = name, updatedAtMs = nowMs))
         if (storageMode() == StorageMode.EXTERNAL && externalTreeUri() != null) {
             externalEntries().firstOrNull { it.first == name }?.second?.let { uri ->
                 runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, uri) }
@@ -1268,18 +1325,34 @@ class Store(private val ctx: Context) {
         val oldPubKey = "${pfx}pub_$oldName"
         val newPubKey = "${pfx}pub_$trimmedNew"
 
+        val nowMs = System.currentTimeMillis()
+        val oldTsKey = "${pfx}ts_$oldName"
+        val newTsKey = "${pfx}ts_$trimmedNew"
         snapshot[namesKey] = joined
         snapshot.remove(oldDataKey)
         snapshot[newDataKey] = data
         snapshot.remove(oldPubKey)
+        snapshot[oldTsKey] = nowMs
+        snapshot[newTsKey] = nowMs
         if (isPublic) snapshot[newPubKey] = true
         enqueueEdit {
             this[stringPreferencesKey(namesKey)] = joined
             remove(stringPreferencesKey(oldDataKey))
             this[stringPreferencesKey(newDataKey)] = data
             remove(booleanPreferencesKey(oldPubKey))
+            this[longPreferencesKey(oldTsKey)] = nowMs
+            this[longPreferencesKey(newTsKey)] = nowMs
             if (isPublic) this[booleanPreferencesKey(newPubKey)] = true
         }
+        emitMutation(
+            SyncMutation.ProjectRenamed(
+                oldName = oldName,
+                newName = trimmedNew,
+                data = data,
+                isPublic = isPublic,
+                updatedAtMs = nowMs
+            )
+        )
 
         if (storageMode() == StorageMode.EXTERNAL && hasValidExternalFolderPermission()) {
             val raw = externalTreeUri()
@@ -1324,6 +1397,15 @@ class Store(private val ctx: Context) {
             recordOrgUserActivity(user, "Exported Circuit", "Generated share key $key.", NotificationType.INVITE)
         }
         return key
+    }
+
+    fun saveSharedKeyLocally(rawKey: String, data: String) {
+        val clean = rawKey.uppercase().filter { it.isLetterOrDigit() }
+        if (clean.length != 8) return
+        val formatted = "${clean.substring(0, 4)}-${clean.substring(4, 8)}"
+        val json = JSONObject(dsString("shared_circuits_json", "{}") ?: "{}")
+        json.put(formatted, data)
+        putString("shared_circuits_json", json.toString())
     }
 
     fun importByKey(rawKey: String): String? {
@@ -1373,6 +1455,9 @@ class Store(private val ctx: Context) {
             } else u
         }
         saveUsers(updated)
+        if (icon != null || clearPhoto) {
+            emitMutation(SyncMutation.ProfileSettings)
+        }
         recordOrgUserActivity(
             actorUsername = username,
             title = "Updated Profile Icon",
@@ -1387,29 +1472,55 @@ class Store(private val ctx: Context) {
             if (u.username.equals(username, ignoreCase = true)) u.copy(nickname = clean) else u
         }
         saveUsers(updated)
+        emitMutation(SyncMutation.ProfileSettings)
     }
 
     fun darkPref(): Int = dsInt("${prefix()}dark", -1)
-    fun setDark(v: Boolean) { putInt("${prefix()}dark", if (v) 1 else 0) }
+    fun setDark(v: Boolean) {
+        putInt("${prefix()}dark", if (v) 1 else 0)
+        emitMutation(SyncMutation.ProfileSettings)
+    }
 
     fun paletteId(): String = dsString("${prefix()}palette_id", "violet") ?: "violet"
-    fun setPaletteId(id: String) { putString("${prefix()}palette_id", id) }
+    fun setPaletteId(id: String) {
+        putString("${prefix()}palette_id", id)
+        emitMutation(SyncMutation.ProfileSettings)
+    }
 
     fun showGrid(): Boolean = dsBoolean("${prefix()}show_grid", true)
-    fun setShowGrid(v: Boolean) { putBoolean("${prefix()}show_grid", v) }
+    fun setShowGrid(v: Boolean) {
+        putBoolean("${prefix()}show_grid", v)
+        emitMutation(SyncMutation.ProfileSettings)
+    }
 
     fun languagePref(): String = dsString("${prefix()}lang", "en") ?: "en"
-    fun setLanguagePref(code: String) { putString("${prefix()}lang", if (code == "ar") "ar" else "en") }
+    fun setLanguagePref(code: String) {
+        putString("${prefix()}lang", if (code == "ar") "ar" else "en")
+        emitMutation(SyncMutation.ProfileSettings)
+    }
 
     fun followSystemPref(): Boolean = dsBoolean("${prefix()}follow_sys", false)
-    fun setFollowSystemPref(v: Boolean) { putBoolean("${prefix()}follow_sys", v) }
+    fun setFollowSystemPref(v: Boolean) {
+        putBoolean("${prefix()}follow_sys", v)
+        emitMutation(SyncMutation.ProfileSettings)
+    }
 
     // --- 5. Project Visibility (Private / Public) ---
     fun isProjectPublic(projectName: String, ownerUsername: String = currentUser() ?: "guest"): Boolean =
         dsBoolean("u_${ownerUsername}_pub_$projectName", false)
 
     fun setProjectPublic(projectName: String, isPublic: Boolean) {
+        val nowMs = System.currentTimeMillis()
         putBoolean("${prefix()}pub_$projectName", isPublic)
+        putLong("${prefix()}ts_$projectName", nowMs)
+        emitMutation(
+            SyncMutation.ProjectSaved(
+                name = projectName,
+                data = dsRead(projectName),
+                isPublic = isPublic,
+                updatedAtMs = nowMs
+            )
+        )
         currentUser()?.let { user ->
             recordOrgUserActivity(
                 actorUsername = user,
@@ -1774,6 +1885,7 @@ class Store(private val ctx: Context) {
         )
         teams.add(0, team)
         saveTeams(teams)
+        emitMutation(SyncMutation.TeamCreated(team))
         pushNotification(
             recipientUsername = leaderUsername,
             title = "Team Created: $cleanName",
@@ -1840,9 +1952,11 @@ class Store(private val ctx: Context) {
             }
             raw
         }
+        val previousKey = teams[idx].inviteKey
         val updated = teams[idx].copy(inviteKey = finalKey)
         teams[idx] = updated
         saveTeams(teams)
+        emitMutation(SyncMutation.TeamUpdated(updated, previousInviteKey = previousKey))
         updated.members.forEach { member ->
             pushNotification(
                 recipientUsername = member,
@@ -1866,6 +1980,7 @@ class Store(private val ctx: Context) {
         val updated = t.copy(memberRoles = updatedRoles)
         teams[idx] = updated
         saveTeams(teams)
+        emitMutation(SyncMutation.TeamUpdated(updated))
         pushNotification(
             recipientUsername = canonicalMember,
             title = "Team Role Updated",
@@ -1901,6 +2016,7 @@ class Store(private val ctx: Context) {
         val updated = t.copy(customRoles = list)
         teams[idx] = updated
         saveTeams(teams)
+        emitMutation(SyncMutation.TeamUpdated(updated))
         return updated to null
     }
 
@@ -1919,6 +2035,7 @@ class Store(private val ctx: Context) {
         val updated = t.copy(customRoles = remainingRoles, memberRoles = updatedMemberRoles)
         teams[idx] = updated
         saveTeams(teams)
+        emitMutation(SyncMutation.TeamUpdated(updated))
         return updated
     }
 
@@ -1934,17 +2051,20 @@ class Store(private val ctx: Context) {
             if (remainingMembers.isEmpty()) {
                 teams.removeAt(idx)
                 saveTeams(teams)
+                emitMutation(SyncMutation.TeamLeftOrDeleted(t, deleted = true))
             } else {
                 val nextLeader = remainingMembers.firstOrNull {
                     t.roleNameFor(it).equals("Admin", ignoreCase = true)
                 } ?: remainingMembers.first()
                 updatedRoles.remove(nextLeader)
-                teams[idx] = t.copy(
+                val updatedTeam = t.copy(
                     leaderUsername = nextLeader,
                     members = remainingMembers,
                     memberRoles = updatedRoles
                 )
+                teams[idx] = updatedTeam
                 saveTeams(teams)
+                emitMutation(SyncMutation.TeamLeftOrDeleted(updatedTeam, deleted = false))
                 pushNotification(
                     recipientUsername = nextLeader,
                     title = "You Are Now Team Leader",
@@ -1953,8 +2073,10 @@ class Store(private val ctx: Context) {
                 )
             }
         } else {
-            teams[idx] = t.copy(members = remainingMembers, memberRoles = updatedRoles)
+            val updatedTeam = t.copy(members = remainingMembers, memberRoles = updatedRoles)
+            teams[idx] = updatedTeam
             saveTeams(teams)
+            emitMutation(SyncMutation.TeamLeftOrDeleted(updatedTeam, deleted = false))
             pushNotification(
                 recipientUsername = t.leaderUsername,
                 title = "Member Left Team",
@@ -1983,6 +2105,7 @@ class Store(private val ctx: Context) {
         )
         teams[idx] = updated
         saveTeams(teams)
+        emitMutation(SyncMutation.TeamUpdated(updated))
         pushNotification(
             recipientUsername = targetUsername,
             title = "Kicked from Team '${t.name}'",
@@ -2016,6 +2139,7 @@ class Store(private val ctx: Context) {
         )
         teams[idx] = updated
         saveTeams(teams)
+        emitMutation(SyncMutation.TeamUpdated(updated))
         pushNotification(
             recipientUsername = targetUsername,
             title = "Banned from Team '${t.name}'",
@@ -2041,6 +2165,7 @@ class Store(private val ctx: Context) {
         )
         teams[idx] = updated
         saveTeams(teams)
+        emitMutation(SyncMutation.TeamUpdated(updated))
         pushNotification(
             recipientUsername = targetUsername,
             title = "Unbanned from Team '${t.name}'",
@@ -2102,17 +2227,16 @@ class Store(private val ctx: Context) {
         if (mediaType == ChatMediaType.TEXT && clean.isBlank()) return
         if (mediaType != ChatMediaType.TEXT && mediaPath.isNullOrBlank()) return
         val existing = teamMessages(teamId).toMutableList()
-        existing.add(
-            TeamMessage(
-                id = "m_${System.currentTimeMillis()}_${(100..999).random()}",
-                senderUsername = senderUsername,
-                text = clean,
-                timestamp = System.currentTimeMillis(),
-                mediaType = mediaType,
-                mediaPath = mediaPath,
-                durationSec = durationSec
-            )
+        val newMsg = TeamMessage(
+            id = "m_${System.currentTimeMillis()}_${(100..999).random()}",
+            senderUsername = senderUsername,
+            text = clean,
+            timestamp = System.currentTimeMillis(),
+            mediaType = mediaType,
+            mediaPath = mediaPath,
+            durationSec = durationSec
         )
+        existing.add(newMsg)
         val arr = JSONArray()
         existing.takeLast(120).forEach { m ->
             arr.put(JSONObject().apply {
@@ -2126,6 +2250,7 @@ class Store(private val ctx: Context) {
             })
         }
         putString("team_chat_$teamId", arr.toString())
+        emitMutation(SyncMutation.TeamMessageSent(teamId = teamId, message = newMsg))
         val teamName = getTeams().firstOrNull { it.id == teamId }?.name ?: "Team"
         val activitySummary = when (mediaType) {
             ChatMediaType.IMAGE -> "$senderUsername sent an image."
@@ -2232,6 +2357,164 @@ class Store(private val ctx: Context) {
 
     fun saveCachedAccessRulesJson(json: String) {
         putString("remote_access_rules_cache_json", json)
+    }
+
+    // --- 7. Cloud Sync Merge Helpers (Never re-emit local mutations) ---
+    fun localSyncableProjects(): List<Triple<String, String, Boolean>> =
+        dsNames().mapNotNull { name ->
+            val data = dsRead(name)
+            if (name.isBlank()) null else Triple(name, data, isProjectPublic(name))
+        }
+
+    fun applyRemoteProfileAndSettings(profile: SyncedProfile): Boolean {
+        val activeName = currentUser() ?: return false
+        var changed = false
+        val currentUsers = getUsers()
+        val updatedUsers = currentUsers.map { u ->
+            if (!u.username.equals(activeName, ignoreCase = true)) {
+                u
+            } else {
+                val nextNick = profile.nickname ?: u.nickname
+                val nextAvatar = if (profile.avatarIcon != null && profile.avatarIcon.isNotBlank()) {
+                    profile.avatarIcon
+                } else {
+                    u.avatarIcon
+                }
+                if (nextNick != u.nickname || nextAvatar != u.avatarIcon) {
+                    changed = true
+                    u.copy(nickname = nextNick, avatarIcon = nextAvatar)
+                } else u
+            }
+        }
+        if (changed) {
+            saveUsers(updatedUsers)
+        }
+        val pfx = prefix()
+        profile.darkPref?.let { remoteDark ->
+            val clamped = remoteDark.coerceIn(-1, 1)
+            if (dsInt("${pfx}dark", -1) != clamped) {
+                putInt("${pfx}dark", clamped)
+                changed = true
+            }
+        }
+        profile.paletteId?.takeIf { it.isNotBlank() }?.let { remotePal ->
+            if (dsString("${pfx}palette_id", "violet") != remotePal) {
+                putString("${pfx}palette_id", remotePal)
+                changed = true
+            }
+        }
+        profile.showGrid?.let { remoteGrid ->
+            if (dsBoolean("${pfx}show_grid", true) != remoteGrid) {
+                putBoolean("${pfx}show_grid", remoteGrid)
+                changed = true
+            }
+        }
+        profile.languagePref?.takeIf { it == "en" || it == "ar" }?.let { remoteLang ->
+            if (dsString("${pfx}lang", "en") != remoteLang) {
+                putString("${pfx}lang", remoteLang)
+                changed = true
+            }
+        }
+        profile.followSystemPref?.let { remoteFollow ->
+            if (dsBoolean("${pfx}follow_sys", false) != remoteFollow) {
+                putBoolean("${pfx}follow_sys", remoteFollow)
+                changed = true
+            }
+        }
+        if (changed) bumpSyncVersion()
+        return changed
+    }
+
+    fun applyRemoteProjects(remoteProjects: List<SyncedProject>): Boolean {
+        val pfx = prefix()
+        var changed = false
+        for (proj in remoteProjects) {
+            val localTs = dsLong("${pfx}ts_${proj.name}", 0L)
+            val existsLocally = proj.name in dsNames()
+            if (proj.deleted) {
+                if (existsLocally && proj.updatedAtMs >= localTs) {
+                    dsDelete(proj.name, proj.updatedAtMs)
+                    changed = true
+                }
+            } else {
+                val localData = if (existsLocally) dsRead(proj.name) else ""
+                val localPub = isProjectPublic(proj.name)
+                if (!existsLocally || proj.updatedAtMs > localTs || (proj.updatedAtMs == localTs && (localData != proj.data || localPub != proj.isPublic))) {
+                    if (localTs == 0L || proj.updatedAtMs >= localTs || !existsLocally) {
+                        dsSave(proj.name, proj.data, proj.updatedAtMs)
+                        putBoolean("${pfx}pub_${proj.name}", proj.isPublic)
+                        changed = true
+                    }
+                }
+            }
+        }
+        if (changed) bumpSyncVersion()
+        return changed
+    }
+
+    fun upsertLocalTeamFromCloud(team: Team) {
+        val teams = getTeams().toMutableList()
+        val idx = teams.indexOfFirst { it.id == team.id }
+        if (idx >= 0) {
+            teams[idx] = team
+        } else {
+            teams.add(0, team)
+        }
+        saveTeams(teams)
+        bumpSyncVersion()
+    }
+
+    fun applyRemoteTeams(remoteTeams: List<Team>): Boolean {
+        if (remoteTeams.isEmpty()) return false
+        val current = getTeams().toMutableList()
+        var changed = false
+        for (rt in remoteTeams) {
+            val idx = current.indexOfFirst { it.id == rt.id }
+            if (idx < 0) {
+                current.add(0, rt)
+                changed = true
+            } else if (current[idx] != rt) {
+                current[idx] = rt
+                changed = true
+            }
+        }
+        if (changed) {
+            saveTeams(current)
+            bumpSyncVersion()
+        }
+        return changed
+    }
+
+    fun mergeRemoteTeamMessages(teamId: String, remoteMessages: List<TeamMessage>): Boolean {
+        val existing = teamMessages(teamId)
+        val byId = LinkedHashMap<String, TeamMessage>()
+        existing.forEach { byId[it.id] = it }
+        var changed = false
+        for (rm in remoteMessages) {
+            val prev = byId[rm.id]
+            if (prev == null) {
+                byId[rm.id] = rm
+                changed = true
+            }
+        }
+        if (changed) {
+            val merged = byId.values.sortedBy { it.timestamp }.takeLast(120)
+            val arr = JSONArray()
+            merged.forEach { m ->
+                arr.put(JSONObject().apply {
+                    put("id", m.id)
+                    put("sender", m.senderUsername)
+                    put("text", m.text)
+                    put("ts", m.timestamp)
+                    put("type", m.mediaType.name)
+                    put("mediaPath", m.mediaPath ?: "")
+                    put("durationSec", m.durationSec)
+                })
+            }
+            putString("team_chat_$teamId", arr.toString())
+            bumpSyncVersion()
+        }
+        return changed
     }
 }
 

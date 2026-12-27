@@ -152,6 +152,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val NORMAL_PALETTE_GROUPS = listOf("Gates", "Blocks", "Inputs", "Outputs")
 private val FULL_PALETTE_GROUPS = listOf("Gates", "Blocks", "Inputs", "Outputs", "Power", "Parts")
@@ -228,6 +229,17 @@ fun EditorScreen(
 
     val permVersion = vmState.permVersion
     val activeUserName = store.currentUser() ?: if (isGuest) "guest" else "User"
+    val accountSync = com.legendAhmed.logiclab.ui.LocalAccountSync.current
+    val syncVersion by store.syncVersion.collectAsStateWithLifecycle()
+    val editorScope = androidx.compose.runtime.rememberCoroutineScope()
+    var exportIsCloudSynced by remember { mutableStateOf(true) }
+    var isExportingKey by remember { mutableStateOf(false) }
+
+    LaunchedEffect(syncVersion) {
+        if (syncVersion > 0) {
+            editorViewModel.bumpPermVersion()
+        }
+    }
     val userAcct = remember(permVersion, activeUserName, isGuest) { if (isGuest) null else store.currentUserAccount() }
     val username = userAcct?.username ?: if (isGuest) "Guest" else activeUserName
     val googleDisplayName = remember(activeUserName, isGuest) {
@@ -716,8 +728,37 @@ fun EditorScreen(
                                     editorViewModel.setShowShareMenu(false)
                                     if (!perms.canShareExport) {
                                         Toast.makeText(ctx, s.permDisabledExport, Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        editorViewModel.setExportKey(store.exportWithKey(circuit.serialize()))
+                                    } else if (!isExportingKey) {
+                                        val serialized = circuit.serialize()
+                                        if (accountSync != null) {
+                                            isExportingKey = true
+                                            editorScope.launch {
+                                                val cloudRes = accountSync.createShareCode(
+                                                    projectName.ifBlank { "Shared Circuit" },
+                                                    serialized
+                                                )
+                                                isExportingKey = false
+                                                val cloudKey = cloudRes.getOrNull()
+                                                if (cloudKey != null) {
+                                                    store.saveSharedKeyLocally(cloudKey, serialized)
+                                                    exportIsCloudSynced = true
+                                                    editorViewModel.setExportKey(cloudKey)
+                                                } else {
+                                                    val localKey = store.exportWithKey(serialized)
+                                                    exportIsCloudSynced = false
+                                                    editorViewModel.setExportKey(localKey)
+                                                    Toast.makeText(
+                                                        ctx,
+                                                        if (s.isArabic) "تم الحفظ محلياً فقط (تعذر الرفع للسحابة)."
+                                                        else "Saved locally only (could not upload to cloud).",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                            }
+                                        } else {
+                                            exportIsCloudSynced = false
+                                            editorViewModel.setExportKey(store.exportWithKey(serialized))
+                                        }
                                     }
                                 }
                             )
@@ -1486,9 +1527,22 @@ fun EditorScreen(
                         s.isArabic
                     )
                 } else {
-                    val data = store.importByKey(key)
+                    val cloudResult = accountSync?.fetchShareCode(key)
+                    val payload = cloudResult?.getOrNull()
+                    val data = payload?.data ?: store.importByKey(key)
+                    if (payload != null) {
+                        store.saveSharedKeyLocally(payload.shareKey, payload.data)
+                    }
                     if (data == null) {
-                        s.noCircuitForKey(key)
+                        if (cloudResult?.isFailure == true) {
+                            if (s.isArabic) "تعذر الاتصال بالسحابة لجلب الرمز $key. تحقق من الإنترنت."
+                            else "Could not reach cloud for code $key. Check your connection."
+                        } else if (accountSync == null) {
+                            if (s.isArabic) "سجّل الدخول بحساب Google لاستيراد الرموز من أجهزة أخرى."
+                            else "Sign in with Google to import codes shared from other devices."
+                        } else {
+                            s.noCircuitForKey(key)
+                        }
                     } else {
                         commit()
                         circuit.load(data)
@@ -1513,6 +1567,7 @@ fun EditorScreen(
         ExportProjectDialog(
             pal = pal,
             generatedKey = key,
+            isCloudSynced = exportIsCloudSynced,
             onCopyKey = { k ->
                 clipboard.setText(AnnotatedString(k))
                 Toast.makeText(ctx, "${s.copied}: $k", Toast.LENGTH_SHORT).show()

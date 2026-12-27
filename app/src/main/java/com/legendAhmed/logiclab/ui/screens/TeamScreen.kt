@@ -123,6 +123,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.max
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 private val chatBitmapCache = LruCache<String, ImageBitmap>(24)
 
@@ -161,7 +162,16 @@ fun TeamsTabContent(
     val s = LocalAppStrings.current
     val clipboard = LocalClipboardManager.current
     val remotePolicy = com.legendAhmed.logiclab.core.model.LocalEffectivePolicy.current
+    val accountSync = com.legendAhmed.logiclab.ui.LocalAccountSync.current
+    val syncVersion by store.syncVersion.collectAsStateWithLifecycle()
     val vmState by teamViewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(syncVersion) {
+        if (syncVersion > 0) {
+            teamViewModel.bumpTeamVersion()
+            teamViewModel.bumpChatVersion()
+        }
+    }
 
     val teamVersion = vmState.teamVersion
     val selectedTeamId = vmState.selectedTeamId
@@ -359,15 +369,29 @@ fun TeamsTabContent(
             pal = pal,
             teamHint = prefillJoinTeamName,
             onJoin = { key ->
-                val (joined, err) = store.joinTeamByKey(key, username, ar = s.isArabic)
-                if (joined != null) {
+                val cloudRes = accountSync?.joinTeamByKey(key, username)
+                val cloudTeam = cloudRes?.getOrNull()
+                if (cloudTeam != null) {
                     teamViewModel.bumpTeamVersion()
                     onTeamChanged()
                     teamViewModel.setShowJoinDialog(false)
-                    teamViewModel.selectTeam(joined.id)
-                    Toast.makeText(ctx, s.joinedTeamToast(joined.name), Toast.LENGTH_SHORT).show()
+                    teamViewModel.selectTeam(cloudTeam.id)
+                    Toast.makeText(ctx, s.joinedTeamToast(cloudTeam.name), Toast.LENGTH_SHORT).show()
+                    null
+                } else if (cloudRes?.isFailure == true) {
+                    cloudRes.exceptionOrNull()?.message
+                        ?: if (s.isArabic) "تعذر الانضمام إلى الفريق عبر السحابة." else "Could not join team from cloud."
+                } else {
+                    val (joined, err) = store.joinTeamByKey(key, username, ar = s.isArabic)
+                    if (joined != null) {
+                        teamViewModel.bumpTeamVersion()
+                        onTeamChanged()
+                        teamViewModel.setShowJoinDialog(false)
+                        teamViewModel.selectTeam(joined.id)
+                        Toast.makeText(ctx, s.joinedTeamToast(joined.name), Toast.LENGTH_SHORT).show()
+                    }
+                    err
                 }
-                err
             },
             onDismiss = { teamViewModel.setShowJoinDialog(false) }
         )
@@ -488,6 +512,17 @@ fun TeamDetailScreen(
     var playingMsgId by remember { mutableStateOf<String?>(null) }
     var playProgress by remember { mutableStateOf(0f) }
     var activePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+
+    val accountSync = com.legendAhmed.logiclab.ui.LocalAccountSync.current
+    LaunchedEffect(team.id, accountSync) {
+        if (accountSync != null) {
+            accountSync.observeTeamMessages(team.id).collect { remoteMsgs ->
+                if (store.mergeRemoteTeamMessages(team.id, remoteMsgs)) {
+                    teamViewModel.bumpChatVersion()
+                }
+            }
+        }
+    }
 
     val publicProjects = remember(team.members, team.id, chatVersion) { store.teamPublicProjects(team) }
     val messages = remember(team.id, chatVersion) { store.teamMessages(team.id) }
@@ -1527,15 +1562,17 @@ private fun TeamRoleBadge(
 private fun JoinTeamDialog(
     pal: Pal,
     teamHint: String? = null,
-    onJoin: (String) -> String?,
+    onJoin: suspend (String) -> String?,
     onDismiss: () -> Unit
 ) {
     val s = LocalAppStrings.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var keyInput by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var isJoining by remember { mutableStateOf(false) }
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isJoining) onDismiss() },
         containerColor = pal.card,
         shape = RoundedCornerShape(8.dp),
         title = { Text(s.joinTeamTitle.removePrefix("+ "), color = pal.ink, fontWeight = FontWeight.Bold) },
@@ -1549,26 +1586,43 @@ private fun JoinTeamDialog(
                 )
                 OutlinedTextField(
                     value = keyInput,
-                    onValueChange = { keyInput = it.uppercase().take(16); error = null },
+                    onValueChange = { if (!isJoining) { keyInput = it.uppercase().take(16); error = null } },
                     label = { Text(s.inviteKeyExampleLabel) },
                     singleLine = true,
+                    enabled = !isJoining,
                     shape = RoundedCornerShape(6.dp),
                     leadingIcon = { Icon(Icons.Default.Key, contentDescription = null, tint = pal.primary) },
                     modifier = Modifier.fillMaxWidth().testTag("join_team_key_input")
                 )
+                if (isJoining) {
+                    LinearProgressIndicator(
+                        color = pal.primary,
+                        trackColor = pal.border,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 if (error != null) Text(error!!, color = Danger, fontSize = 12.sp)
             }
         },
         confirmButton = {
             TextButton(
-                onClick = { error = onJoin(keyInput) },
+                enabled = !isJoining,
+                onClick = {
+                    isJoining = true
+                    error = null
+                    scope.launch {
+                        val err = onJoin(keyInput)
+                        isJoining = false
+                        if (err != null) error = err
+                    }
+                },
                 modifier = Modifier.testTag("confirm_join_team_button")
             ) {
-                Text(s.joinBtn, color = pal.primary, fontWeight = FontWeight.Bold)
+                Text(if (isJoining) "..." else s.joinBtn, color = pal.primary, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(s.cancel, color = pal.sub) }
+            TextButton(enabled = !isJoining, onClick = onDismiss) { Text(s.cancel, color = pal.sub) }
         }
     )
 }

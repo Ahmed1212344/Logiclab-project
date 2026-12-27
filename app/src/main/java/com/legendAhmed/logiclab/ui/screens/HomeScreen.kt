@@ -181,6 +181,14 @@ fun HomeScreen(
 
     val version = vmState.version
     val activeUserName = store.currentUser() ?: if (isGuest) "guest" else "User"
+    val accountSync = com.legendAhmed.logiclab.ui.LocalAccountSync.current
+    val syncVersion by store.syncVersion.collectAsStateWithLifecycle()
+
+    LaunchedEffect(syncVersion) {
+        if (syncVersion > 0) {
+            homeViewModel.bumpVersion()
+        }
+    }
 
     LaunchedEffect(activeUserName, isGuest) {
         if (!isGuest) {
@@ -1204,12 +1212,26 @@ fun HomeScreen(
                         s.isArabic
                     )
                 } else {
-                    val data = store.importByKey(key)
-                    if (data == null) {
-                        s.noCircuitForKey(key)
-                    } else {
-                        homeViewModel.startNewFromImport(data, "Shared $key")
+                    val cloudResult = accountSync?.fetchShareCode(key)
+                    val payload = cloudResult?.getOrNull()
+                    if (payload != null) {
+                        store.saveSharedKeyLocally(payload.shareKey, payload.data)
+                        homeViewModel.startNewFromImport(payload.data, payload.projectName)
                         null
+                    } else {
+                        val data = store.importByKey(key)
+                        if (data != null) {
+                            homeViewModel.startNewFromImport(data, "Shared $key")
+                            null
+                        } else if (cloudResult?.isFailure == true) {
+                            if (s.isArabic) "تعذر الاتصال بالسحابة لجلب الرمز $key. تحقق من الإنترنت."
+                            else "Could not reach cloud for code $key. Check your connection."
+                        } else if (accountSync == null) {
+                            if (s.isArabic) "سجّل الدخول بحساب Google لاستيراد الرموز من أجهزة أخرى."
+                            else "Sign in with Google to import codes shared from other devices."
+                        } else {
+                            s.noCircuitForKey(key)
+                        }
                     }
                 }
             },

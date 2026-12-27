@@ -63,31 +63,38 @@ import com.legendAhmed.logiclab.ui.theme.Danger
 import com.legendAhmed.logiclab.ui.theme.Pal
 import com.legendAhmed.logiclab.ui.theme.TechMonoFont
 import java.math.BigInteger
+import kotlinx.coroutines.launch
 
 /* ============================ Import & Export Project Dialogs ============================ */
 @Composable
 fun ImportProjectDialog(
     pal: Pal,
-    onImportByKey: (String) -> String?,
+    onImportByKey: suspend (String) -> String?,
     onImportFromLocal: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val s = LocalAppStrings.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var tab by remember { mutableStateOf(0) } // 0 = Key (XXXX-XXXX), 1 = Local file
     var keyText by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var isImporting by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(6.dp)
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isImporting) onDismiss() },
         containerColor = pal.card,
         shape = RoundedCornerShape(8.dp),
         title = { Text(s.importProjectDialogTitle, color = pal.ink, fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Pill(s.fromUserKeyTab, tab == 0, pal, Modifier.weight(1f)) { tab = 0; error = null }
-                    Pill(s.fromLocalFileTab, tab == 1, pal, Modifier.weight(1f)) { tab = 1; error = null }
+                    Pill(s.fromUserKeyTab, tab == 0, pal, Modifier.weight(1f)) {
+                        if (!isImporting) { tab = 0; error = null }
+                    }
+                    Pill(s.fromLocalFileTab, tab == 1, pal, Modifier.weight(1f)) {
+                        if (!isImporting) { tab = 1; error = null }
+                    }
                 }
                 if (tab == 0) {
                     Text(
@@ -98,16 +105,26 @@ fun ImportProjectDialog(
                     OutlinedTextField(
                         value = keyText,
                         onValueChange = {
-                            keyText = formatShareKeyInput(it)
-                            error = null
+                            if (!isImporting) {
+                                keyText = formatShareKeyInput(it)
+                                error = null
+                            }
                         },
                         label = { Text(s.shareKeyLabel) },
                         placeholder = { Text("AB12-CD34") },
                         singleLine = true,
+                        enabled = !isImporting,
                         shape = shape,
                         leadingIcon = { Icon(Icons.Default.Key, contentDescription = null, tint = pal.primary) },
                         modifier = Modifier.fillMaxWidth().testTag("import_key_input")
                     )
+                    if (isImporting) {
+                        androidx.compose.material3.LinearProgressIndicator(
+                            color = pal.primary,
+                            trackColor = pal.border,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     if (error != null) {
                         Text(error!!, color = Danger, fontSize = 12.sp)
                     }
@@ -133,23 +150,29 @@ fun ImportProjectDialog(
         confirmButton = {
             if (tab == 0) {
                 TextButton(
+                    enabled = !isImporting,
                     onClick = {
                         val clean = keyText.filter { it.isLetterOrDigit() }
                         if (clean.length != 8) {
                             error = s.full8CharKeyError
                         } else {
-                            val err = onImportByKey(keyText)
-                            if (err != null) error = err
+                            isImporting = true
+                            error = null
+                            scope.launch {
+                                val err = onImportByKey(keyText)
+                                isImporting = false
+                                if (err != null) error = err
+                            }
                         }
                     },
                     modifier = Modifier.testTag("confirm_import_key_button")
                 ) {
-                    Text(s.importBtn, color = pal.primary, fontWeight = FontWeight.Bold)
+                    Text(if (isImporting) "..." else s.importBtn, color = pal.primary, fontWeight = FontWeight.Bold)
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(s.cancel, color = pal.sub) }
+            TextButton(enabled = !isImporting, onClick = onDismiss) { Text(s.cancel, color = pal.sub) }
         }
     )
 }
@@ -158,6 +181,7 @@ fun ImportProjectDialog(
 fun ExportProjectDialog(
     pal: Pal,
     generatedKey: String,
+    isCloudSynced: Boolean = true,
     onCopyKey: (String) -> Unit,
     onExportToLocal: () -> Unit,
     onDismiss: () -> Unit
@@ -183,6 +207,14 @@ fun ExportProjectDialog(
                         color = pal.sub,
                         fontSize = 12.sp
                     )
+                    if (!isCloudSynced) {
+                        Text(
+                            if (s.isArabic) "تم حفظ الرمز محلياً فقط. سجّل الدخول بحساب Google لمشاركته عبر الأجهزة."
+                            else "Saved on this device only. Sign in with Google to share this code across devices.",
+                            color = Danger,
+                            fontSize = 11.5.sp
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()

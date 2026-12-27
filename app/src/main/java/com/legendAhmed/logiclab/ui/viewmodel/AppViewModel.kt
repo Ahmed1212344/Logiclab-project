@@ -208,12 +208,12 @@ class AppViewModel(
             listOf("SR latch" to "SR", "Full adder" to "FULLADD", "Half adder" to "HALF").forEach { (n, k) ->
                 val c = Circuit()
                 buildDemo(c, k)
-                store.save(n, c.serialize())
+                store.saveSeedDemo(n, c.serialize())
             }
         }
     }
 
-    private fun refreshAppearanceFromStore() {
+    fun refreshAppearanceFromStore() {
         _uiState.update { cur ->
             cur.copy(
                 themePref = store.darkPref(),
