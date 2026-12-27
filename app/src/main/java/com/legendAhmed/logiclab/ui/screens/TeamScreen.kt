@@ -160,6 +160,7 @@ fun TeamsTabContent(
     val ctx = LocalContext.current
     val s = LocalAppStrings.current
     val clipboard = LocalClipboardManager.current
+    val remotePolicy = com.legendAhmed.logiclab.core.model.LocalEffectivePolicy.current
     val vmState by teamViewModel.uiState.collectAsStateWithLifecycle()
 
     val teamVersion = vmState.teamVersion
@@ -204,7 +205,11 @@ fun TeamsTabContent(
                     pal = pal,
                     testTag = "join_team_card",
                     onClick = {
-                        teamViewModel.setShowJoinDialog(true, prefillName = null)
+                        if (remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.TEAMS_CREATE_JOIN)) {
+                            teamViewModel.setShowJoinDialog(true, prefillName = null)
+                        } else {
+                            Toast.makeText(ctx, com.legendAhmed.logiclab.core.model.featureDisabledToast(com.legendAhmed.logiclab.core.model.AppFeatureFlag.TEAMS_CREATE_JOIN, s.isArabic), Toast.LENGTH_SHORT).show()
+                        }
                     }
                 )
             }
@@ -217,7 +222,13 @@ fun TeamsTabContent(
                     accent = pal.secondary,
                     pal = pal,
                     testTag = "create_team_card",
-                    onClick = { teamViewModel.setShowCreateDialog(true) }
+                    onClick = {
+                        if (remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.TEAMS_CREATE_JOIN)) {
+                            teamViewModel.setShowCreateDialog(true)
+                        } else {
+                            Toast.makeText(ctx, com.legendAhmed.logiclab.core.model.featureDisabledToast(com.legendAhmed.logiclab.core.model.AppFeatureFlag.TEAMS_CREATE_JOIN, s.isArabic), Toast.LENGTH_SHORT).show()
+                        }
+                    }
                 )
             }
 
@@ -453,6 +464,7 @@ fun TeamDetailScreen(
     val ctx = LocalContext.current
     val s = LocalAppStrings.current
     val clipboard = LocalClipboardManager.current
+    val remotePolicy = com.legendAhmed.logiclab.core.model.LocalEffectivePolicy.current
     val isLeader = team.leaderUsername.equals(username, ignoreCase = true)
     val vmState by teamViewModel.uiState.collectAsStateWithLifecycle()
 
@@ -1113,7 +1125,13 @@ fun TeamDetailScreen(
                                         .clip(RoundedCornerShape(6.dp))
                                         .background(pal.card)
                                         .border(1.dp, pal.border, RoundedCornerShape(6.dp))
-                                        .clickable { teamViewModel.setShowAttachMenu(true) }
+                                        .clickable {
+                                            if (remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.TEAMS_MEDIA)) {
+                                                teamViewModel.setShowAttachMenu(true)
+                                            } else {
+                                                Toast.makeText(ctx, com.legendAhmed.logiclab.core.model.featureDisabledToast(com.legendAhmed.logiclab.core.model.AppFeatureFlag.TEAMS_MEDIA, s.isArabic), Toast.LENGTH_SHORT).show()
+                                            }
+                                        }
                                         .testTag("team_chat_attach_image_button"),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1167,7 +1185,9 @@ fun TeamDetailScreen(
                                     .background(pal.card)
                                     .border(1.dp, pal.border, RoundedCornerShape(6.dp))
                                     .clickable {
-                                        if (store.hasMicrophonePermission()) {
+                                        if (!remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.TEAMS_MEDIA)) {
+                                            Toast.makeText(ctx, com.legendAhmed.logiclab.core.model.featureDisabledToast(com.legendAhmed.logiclab.core.model.AppFeatureFlag.TEAMS_MEDIA, s.isArabic), Toast.LENGTH_SHORT).show()
+                                        } else if (store.hasMicrophonePermission()) {
                                             startVoiceRecording()
                                         } else {
                                             micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -1185,7 +1205,9 @@ fun TeamDetailScreen(
                                     .clip(RoundedCornerShape(6.dp))
                                     .background(pal.primary)
                                     .clickable {
-                                        if (msgText.isNotBlank()) {
+                                        if (!remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.TEAMS_CHAT)) {
+                                            Toast.makeText(ctx, com.legendAhmed.logiclab.core.model.featureDisabledToast(com.legendAhmed.logiclab.core.model.AppFeatureFlag.TEAMS_CHAT, s.isArabic), Toast.LENGTH_SHORT).show()
+                                        } else if (msgText.isNotBlank()) {
                                             store.sendTeamMessage(team.id, username, msgText)
                                             teamViewModel.setMsgText("")
                                             teamViewModel.bumpChatVersion()

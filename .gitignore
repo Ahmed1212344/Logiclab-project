@@ -20,6 +20,7 @@ local.properties
 *.ap_
 *.dex
 *.log
+*-debug.log
 
 # Signing keys, keystores, and release credentials
 *.jks
@@ -38,6 +39,20 @@ signing.properties
 !.env.example
 secrets.properties
 google-services.json
+**/google-services.json
 firebase-applet-config.json
 
+# Firebase backend architecture & tests (keep local-only; never push to public forks)
+firestore.rules
+firebase-blueprint.json
+firestore.test.js
+firebase.json
+firestore-debug.log
+firebase-debug.log
+.firebase/
+
+# Local-only maintainer documentation & signing keystore
+PRIVATE_FIREBASE_SETUP.md
 /debug.keystore
+debug.keystore
+debug.keystore.base64

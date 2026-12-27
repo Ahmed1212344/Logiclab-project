@@ -1,7 +1,7 @@
 package com.legendAhmed.logiclab.ui.screens
 
-import android.widget.ImageView
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -43,13 +43,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import com.legendAhmed.logiclab.R
 import com.legendAhmed.logiclab.core.localization.LocalAppStrings
 import com.legendAhmed.logiclab.ui.theme.Pal
@@ -89,20 +92,17 @@ fun SplashScreen(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(cardShape)
-                        .background(pal.card)
+                        .background(colorResource(R.color.ic_launcher_background))
                         .border(1.dp, pal.border, cardShape),
                     contentAlignment = Alignment.Center
                 ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            ImageView(ctx).apply {
-                                setImageResource(R.mipmap.ic_launcher)
-                                scaleType = ImageView.ScaleType.CENTER_CROP
-                            }
-                        },
+                    Image(
+                        painter = painterResource(R.mipmap.ic_launcher_foreground),
+                        contentDescription = s.appName,
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(34.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .fillMaxSize()
+                            .graphicsLayer(scaleX = 1.25f, scaleY = 1.25f)
                     )
                 }
                 Spacer(Modifier.width(12.dp))

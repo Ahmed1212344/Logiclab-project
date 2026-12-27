@@ -53,6 +53,7 @@ sealed interface AppEvent {
 data class AppUiState(
     val storeReady: Boolean = false,
     val activeUser: String? = null,
+    val pendingMigrationUsername: String? = null,
     val isGuest: Boolean = false,
     val showSplash: Boolean = true,
     val screen: String = "home",
@@ -87,6 +88,7 @@ class AppViewModel(
     companion object {
         private const val KEY_IS_GUEST = "app_is_guest"
         private const val KEY_SHOW_SPLASH = "app_show_splash"
+        private const val KEY_PENDING_MIGRATION_USER = "app_pending_migration_user"
         private const val KEY_SCREEN = "app_screen"
         private const val KEY_PROJECT_NAME = "app_project_name"
         private const val KEY_HOME_TAB = "app_home_tab"
@@ -104,6 +106,7 @@ class AppViewModel(
 
     private val _uiState = MutableStateFlow(
         AppUiState(
+            pendingMigrationUsername = savedStateHandle.get<String>(KEY_PENDING_MIGRATION_USER),
             isGuest = savedStateHandle.get<Boolean>(KEY_IS_GUEST) ?: false,
             showSplash = savedStateHandle.get<Boolean>(KEY_SHOW_SPLASH) ?: true,
             screen = savedStateHandle.get<String>(KEY_SCREEN) ?: "home",
@@ -130,15 +133,20 @@ class AppViewModel(
             if (!store.isReady) {
                 store.awaitReady()
             }
-            seedDemosIfEmpty()
-
-            val activeUser = store.currentUser()
+            val (activeUser, savedPendingMigration) = withContext(Dispatchers.IO) {
+                seedDemosIfEmpty()
+                val user = store.currentUser()
+                val pending = savedStateHandle.get<String>(KEY_PENDING_MIGRATION_USER)
+                    ?: user?.takeIf { store.userByUsername(it)?.isLegacyUnverified() == true }
+                user to pending
+            }
             val savedGuest = savedStateHandle.get<Boolean>(KEY_IS_GUEST) ?: false
             val hasSplashSaved = savedStateHandle.contains(KEY_SHOW_SPLASH)
+            // Always show SplashScreen on every fresh app launch
             val restoredSplash = if (hasSplashSaved) {
-                savedStateHandle.get<Boolean>(KEY_SHOW_SPLASH) ?: (activeUser == null && !savedGuest)
+                savedStateHandle.get<Boolean>(KEY_SHOW_SPLASH) ?: true
             } else {
-                activeUser == null && !savedGuest
+                true
             }
             val restoredScreen = savedStateHandle.get<String>(KEY_SCREEN) ?: "home"
             var restoredName = savedStateHandle.get<String>(KEY_PROJECT_NAME) ?: ""
@@ -153,7 +161,7 @@ class AppViewModel(
                     if (restoredName.isBlank()) restoredName = snapshot.projectName
                     _recoveredCopiedGroupJson.value = snapshot.copiedGroupJson
                 } else if (restoredName.isNotBlank()) {
-                    val savedData = store.read(restoredName)
+                    val savedData = withContext(Dispatchers.IO) { store.read(restoredName) }
                     if (savedData.isNotBlank()) {
                         circuit.load(savedData)
                     }
@@ -161,6 +169,7 @@ class AppViewModel(
             }
 
             savedStateHandle[KEY_SHOW_SPLASH] = restoredSplash
+            savedStateHandle[KEY_PENDING_MIGRATION_USER] = savedPendingMigration
             savedStateHandle[KEY_PROJECT_NAME] = restoredName
             appState.screen = restoredScreen
             appState.name = restoredName
@@ -170,6 +179,7 @@ class AppViewModel(
                 cur.copy(
                     storeReady = true,
                     activeUser = activeUser,
+                    pendingMigrationUsername = savedPendingMigration,
                     isGuest = savedGuest,
                     showSplash = restoredSplash,
                     screen = restoredScreen,
@@ -507,21 +517,32 @@ class AppViewModel(
     }
 
     fun onSplashContinueAsGuest(tab: Int = 0, openChooser: Boolean = false) {
+        val acct = store.currentUserAccount()
+        val hasVerifiedActiveUser = acct != null && !acct.isLegacyUnverified()
+        val hasLegacyActiveUser = acct != null && acct.isLegacyUnverified()
+        if (hasLegacyActiveUser) {
+            startPendingMigration(acct!!.username)
+            return
+        }
         seedDemosIfEmpty()
         appState.tab = tab
         appState.screen = "home"
-        savedStateHandle[KEY_IS_GUEST] = true
+        val enterGuest = !hasVerifiedActiveUser
+        savedStateHandle[KEY_IS_GUEST] = enterGuest
         savedStateHandle[KEY_SHOW_SPLASH] = false
+        savedStateHandle[KEY_PENDING_MIGRATION_USER] = null
         savedStateHandle[KEY_HOME_TAB] = tab
         savedStateHandle[KEY_SCREEN] = "home"
         savedStateHandle[KEY_OPEN_CHOOSER] = openChooser
         _uiState.update {
             it.copy(
-                isGuest = true,
+                isGuest = enterGuest,
                 showSplash = false,
+                pendingMigrationUsername = null,
                 homeTab = tab,
                 screen = "home",
-                openNewChooserOnHome = openChooser
+                openNewChooserOnHome = openChooser,
+                activeUser = store.currentUser()
             )
         }
         refreshAppearanceFromStore()
@@ -538,19 +559,76 @@ class AppViewModel(
     }
 
     fun onLoginContinueAsGuest() {
-        onSplashContinueAsGuest(tab = 0, openChooser = false)
+        store.logout()
+        seedDemosIfEmpty()
+        appState.tab = 0
+        appState.screen = "home"
+        savedStateHandle[KEY_IS_GUEST] = true
+        savedStateHandle[KEY_SHOW_SPLASH] = false
+        savedStateHandle[KEY_PENDING_MIGRATION_USER] = null
+        savedStateHandle[KEY_HOME_TAB] = 0
+        savedStateHandle[KEY_SCREEN] = "home"
+        savedStateHandle[KEY_OPEN_CHOOSER] = false
+        _uiState.update {
+            it.copy(
+                isGuest = true,
+                showSplash = false,
+                pendingMigrationUsername = null,
+                activeUser = null,
+                homeTab = 0,
+                screen = "home",
+                openNewChooserOnHome = false
+            )
+        }
+        refreshAppearanceFromStore()
+    }
+
+    fun startPendingMigration(username: String) {
+        savedStateHandle[KEY_PENDING_MIGRATION_USER] = username
+        savedStateHandle[KEY_SHOW_SPLASH] = false
+        savedStateHandle[KEY_IS_GUEST] = false
+        _uiState.update {
+            it.copy(
+                pendingMigrationUsername = username,
+                showSplash = false,
+                isGuest = false
+            )
+        }
+    }
+
+    fun clearPendingMigrationAndSignOut() {
+        store.logout()
+        savedStateHandle[KEY_PENDING_MIGRATION_USER] = null
+        savedStateHandle[KEY_IS_GUEST] = false
+        savedStateHandle[KEY_SHOW_SPLASH] = false
+        _uiState.update {
+            it.copy(
+                pendingMigrationUsername = null,
+                activeUser = null,
+                isGuest = false,
+                showSplash = false
+            )
+        }
+        refreshAppearanceFromStore()
     }
 
     fun onAuthenticated() {
+        val currentAcct = store.currentUserAccount()
+        if (currentAcct != null && currentAcct.isLegacyUnverified()) {
+            startPendingMigration(currentAcct.username)
+            return
+        }
         seedDemosIfEmpty()
         appState.screen = "home"
         savedStateHandle[KEY_IS_GUEST] = false
         savedStateHandle[KEY_SHOW_SPLASH] = false
+        savedStateHandle[KEY_PENDING_MIGRATION_USER] = null
         savedStateHandle[KEY_SCREEN] = "home"
         _uiState.update {
             it.copy(
                 isGuest = false,
                 showSplash = false,
+                pendingMigrationUsername = null,
                 screen = "home",
                 activeUser = store.currentUser()
             )

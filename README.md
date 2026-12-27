@@ -1,13 +1,14 @@
 # ⚡ Logic Lab — Interactive Digital & Analog Circuit Simulator
 > **Logic Lab is a native, offline-first Android application built with Kotlin and Jetpack Compose that enables students, educators, and electronics enthusiasts to design, simulate, document, and collaborate on digital logic and analog circuits directly on mobile devices.**
 
+![Version](https://img.shields.io/badge/Version-V3.8-7C3AED?style=for-the-badge)
 ![Android](https://img.shields.io/badge/Platform-Android%208.0%2B%20(API%2026--37)-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.2.10-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white)
 ![Jetpack Compose](https://img.shields.io/badge/Jetpack%20Compose-BOM%202026.02-4285F4?style=for-the-badge&logo=jetpackcompose&logoColor=white)
 ![Storage](https://img.shields.io/badge/Storage-Jetpack%20DataStore-FFCA28?style=for-the-badge&logo=android&logoColor=black)
 ![Localization](https://img.shields.io/badge/Languages-EN%20%7C%20AR%20(RTL)-00BFA5?style=for-the-badge)
 
-> **Note:** The app is in Devolpment, so you may Notice some  minor bugs or experimental features.
+> **Note:** The app is in active development (**V3.8** — previous builds: `V3.7`, `V3.5.2`, `V3.5`, `V2.4`), so you may notice minor bugs or experimental features.
 
 ---
 
@@ -87,21 +88,17 @@ See [`SECURITY.md`](SECURITY.md) for full details:
 
 ## 📱 App Screenshots
 
-### 1. Splash Screen, Authentication, Home, Project & Settings (Dark Mode)
-| Splash Screen | Login Screen | Register Screen | Home Screen | Project Screen | Settings & Appearance |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/" width="200" alt="Login Screen" /> | <img src="docs/screenshots/" width="200" alt="Home Light" /> | <img src="docs/screenshots/" width="200" alt="Home Dark" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> |
+Fresh **V3.8** UI mockups showcasing authentication, project management, digital/analog simulation, truth table verification, and settings/update controls.
 
-### 2. Splash Screen, Authentication, Home, Project & Settings (LightMode)
-| Splash Screen | Login Screen | Register Screen | Home Screen | Project Screen | Settings & Appearance |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/" width="200" alt="Login Screen" /> | <img src="docs/screenshots/" width="200" alt="Home Light" /> | <img src="docs/screenshots/" width="200" alt="Home Dark" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> | <img src="docs/screenshots/" width="200" alt="Settings Dialog" /> |
+| Splash & Sign-In | Home & Lessons (Dark) | Circuit Editor (Full Mode) |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/v38_splash_auth.jpg" width="220" alt="V3.8 Splash and Sign-In Screen" /> | <img src="docs/screenshots/v38_home_dark.jpg" width="220" alt="V3.8 Home Dashboard and Lessons" /> | <img src="docs/screenshots/v38_editor_digital.jpg" width="220" alt="V3.8 Circuit Editor Digital and Analog" /> |
+| Google Sign-In, In-App Account & limited Guest mode | Recent projects, mode badges & 35 built-in lessons | 74xx IC wiring, Bezier signal glow & warning badge |
 
-
-### 3. Circuit Editor, Rotation, Truth Table, & Full Analog Mode
-| Digital Logic Editor | Import & Export Screens | Paginated Truth Table | Full Analog Mode & Warning |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/05_editor_digital.jpg" width="200" alt="Digital Editor" /> | <img src="docs/screenshots/06_rotation.jpg" width="200" alt="Component Rotation" /> | <img src="docs/screenshots/07_truth_table.jpg" width="200" alt="Truth Table" /> | <img src="docs/screenshots/08_full_analog.jpg" width="200" alt="Full Analog Mode" /> |
+| Truth Table (Light Mode) | Settings & Check for Updates |
+| :---: | :---: |
+| <img src="docs/screenshots/v38_truth_table_light.jpg" width="220" alt="V3.8 Truth Table in Light Mode" /> | <img src="docs/screenshots/v38_settings_updates.jpg" width="220" alt="V3.8 Settings Nickname and Update Check" /> |
+| Light CAD grid with paginated `BigInteger` truth table | Custom nickname, `V3.8 (30800)` info & GitHub update link |
 
 ---
 
@@ -173,22 +170,35 @@ app/src/main/java/com/legendAhmed/logiclab/
 
 1. **Clone the repository:**
 
-   ```
+   ```bash
    git clone https://github.com/Ahmed1212344/Logiclab-project.git
-   
    ```
 
 2. **Open in Android Studio:**
 
    * Launch **Android Studio** (Ladybug or newer recommended).
-
    * Select **File > Open** and choose the project root directory.
 
-3. **Sync & Run:**
+3. **Private Maintainer Configuration (Owner Builds Only):**
+
+   * Cloud backend configuration, security rules, and signing keystores are intentionally excluded from Git so public forks do not receive private credentials or backend architecture.
+   * For maintainer builds in Android Studio, keep your local gitignored config and signing keystore in place across `git pull` updates.
+   * For repository CI builds, configure the required owner-only secrets (`GOOGLE_SERVICES_JSON` and `DEBUG_KEYSTORE_BASE64`) in **Settings → Secrets and variables → Actions**.
+
+4. **Sync & Run:**
 
    * Let Gradle sync dependencies automatically.
-
    * Run the `app` configuration on an Android emulator or physical device.
+
+## 🔄 Updating Installed APKs (In-Place Upgrade)
+
+Installing a newer official GitHub Release APK will **overwrite the previous version in place** and preserve your local projects as long as:
+
+* The package ID (`com.legendAhmed.logiclab`) stays unchanged.
+* The release `versionCode` increases with every build (`V3.8` is `30800`; previous releases: `V3.7`, `V3.5.2`, `V3.5`, `V2.4`).
+* The APK is signed with the same maintainer keystore as previous GitHub releases.
+
+Inside the app, you can also tap **Settings → Check for Updates** to see whether a newer release is available on GitHub Releases.
 
 ## 👥 Development Team
 

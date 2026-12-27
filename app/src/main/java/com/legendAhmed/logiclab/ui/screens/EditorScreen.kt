@@ -204,6 +204,9 @@ fun EditorScreen(
     onRequireLogin: () -> Unit = onSwitchToLogin,
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit = {},
+    onOpenDevConsole: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onGoogleSignOut: () -> Unit = {},
     editorViewModel: EditorViewModel = viewModel()
 ) {
     val s = LocalAppStrings.current
@@ -227,8 +230,30 @@ fun EditorScreen(
     val activeUserName = store.currentUser() ?: if (isGuest) "guest" else "User"
     val userAcct = remember(permVersion, activeUserName, isGuest) { if (isGuest) null else store.currentUserAccount() }
     val username = userAcct?.username ?: if (isGuest) "Guest" else activeUserName
+    val googleDisplayName = remember(activeUserName, isGuest) {
+        if (isGuest) "" else com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.displayName.orEmpty()
+    }
     val userRole = userAcct?.role ?: UserRole.USER
-    val perms = remember(permVersion, activeUserName, isGuest) { if (isGuest) UserPermissions() else store.effectivePermissions() }
+    val remotePolicy = com.legendAhmed.logiclab.core.model.LocalEffectivePolicy.current
+    val basePerms = remember(permVersion, activeUserName, isGuest) { if (isGuest) UserPermissions() else store.effectivePermissions() }
+    val perms = remember(basePerms, remotePolicy, isGuest) {
+        basePerms.copy(
+            canCreateProject = basePerms.canCreateProject && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.PROJECTS_CREATE),
+            canDeleteProject = basePerms.canDeleteProject && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.PROJECTS_DELETE),
+            canEditCircuit = basePerms.canEditCircuit && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.EDITOR_MODIFY),
+            canSaveProject = basePerms.canSaveProject && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.PROJECTS_EDIT),
+            canUseFullMode = !isGuest && basePerms.canUseFullMode && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.FULL_MODE),
+            canShareExport = !isGuest && basePerms.canShareExport && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.SHARE_EXPORT_KEY),
+            canImport = !isGuest && basePerms.canImport && (
+                remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.SHARE_IMPORT_KEY) ||
+                    remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.STORAGE_LOCAL_EXPORT)
+                )
+        )
+    }
+    fun requireFlag(flag: com.legendAhmed.logiclab.core.model.AppFeatureFlag, action: () -> Unit) {
+        if (remotePolicy.isEnabled(flag)) action()
+        else Toast.makeText(ctx, com.legendAhmed.logiclab.core.model.featureDisabledToast(flag, s.isArabic), Toast.LENGTH_SHORT).show()
+    }
 
     val tablePage = vmState.tablePage
     val showSettings = vmState.showSettings
@@ -606,18 +631,22 @@ fun EditorScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f).padding(horizontal = 4.dp)
                         )
-                        RoundGlyph("↶", pal, history.canUndo && perms.canEditCircuit) {
-                            history.undo(circuit.serialize())?.let {
-                                circuit.load(it)
-                                editorViewModel.setSelectedIds(emptySet())
-                                onPersistRecoverySnapshot(editorViewModel.serializedCopiedGroupOrNull())
+                        RoundGlyph("↶", pal, history.canUndo && perms.canEditCircuit && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.EDITOR_TOOLS)) {
+                            requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.EDITOR_TOOLS) {
+                                history.undo(circuit.serialize())?.let {
+                                    circuit.load(it)
+                                    editorViewModel.setSelectedIds(emptySet())
+                                    onPersistRecoverySnapshot(editorViewModel.serializedCopiedGroupOrNull())
+                                }
                             }
                         }
-                        RoundGlyph("↷", pal, history.canRedo && perms.canEditCircuit) {
-                            history.redo(circuit.serialize())?.let {
-                                circuit.load(it)
-                                editorViewModel.setSelectedIds(emptySet())
-                                onPersistRecoverySnapshot(editorViewModel.serializedCopiedGroupOrNull())
+                        RoundGlyph("↷", pal, history.canRedo && perms.canEditCircuit && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.EDITOR_TOOLS)) {
+                            requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.EDITOR_TOOLS) {
+                                history.redo(circuit.serialize())?.let {
+                                    circuit.load(it)
+                                    editorViewModel.setSelectedIds(emptySet())
+                                    onPersistRecoverySnapshot(editorViewModel.serializedCopiedGroupOrNull())
+                                }
                             }
                         }
                 Text(
@@ -702,7 +731,7 @@ fun EditorScreen(
                         .clip(barBtnShape)
                         .background(pal.card)
                         .border(1.dp, pal.border, barBtnShape)
-                        .clickable { onQuickToggleLanguage() }
+                        .clickable { requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.APPEARANCE_LANGUAGE, onQuickToggleLanguage) }
                         .padding(horizontal = 9.dp)
                         .testTag("editor_lang_toggle_button"),
                     contentAlignment = Alignment.Center
@@ -721,7 +750,7 @@ fun EditorScreen(
                         .clip(barBtnShape)
                         .background(pal.card)
                         .border(1.dp, pal.border, barBtnShape)
-                        .clickable { onTheme() },
+                        .clickable { requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.APPEARANCE_THEME, onTheme) },
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -788,17 +817,37 @@ fun EditorScreen(
             ) {
                 editorTools.forEach { (k, t) ->
                     Pill(t, tool == k, pal, modifier = Modifier.testTag("editor_tool_$k")) {
-                        editorViewModel.setTool(k)
+                        if (k == "label") {
+                            requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.EDITOR_LABELS) {
+                                editorViewModel.setTool(k)
+                            }
+                        } else {
+                            editorViewModel.setTool(k)
+                        }
                     }
                 }
                 if ((tool == "move" || tool == "select") && selectedNode != null && perms.canEditCircuit) {
-                    Pill(s.rotateBtn, false, pal) { rotateSelected() }
+                    Pill(s.rotateBtn, false, pal) {
+                        requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.EDITOR_TOOLS) { rotateSelected() }
+                    }
                 }
-                Pill(if (running) s.pauseBtn else s.runBtn, !running, pal) { editorViewModel.toggleRunning() }
+                Pill(if (running) s.pauseBtn else s.runBtn, !running, pal) {
+                    requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.EDITOR_SIMULATE) {
+                        editorViewModel.toggleRunning()
+                    }
+                }
                 Pill(s.tableBtn, false, pal, modifier = Modifier.testTag("editor_truth_table_button")) {
-                    editorViewModel.setTruthTable(open = true, page = BigInteger.ZERO)
+                    requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.EDITOR_TRUTH_TABLE) {
+                        editorViewModel.setTruthTable(open = true, page = BigInteger.ZERO)
+                    }
                 }
-                Pill(if (circuit.mode1 == Mode.FULL) s.modeFull else s.modeNormal, circuit.mode1 == Mode.FULL, pal) { toggleMode() }
+                Pill(if (circuit.mode1 == Mode.FULL) s.modeFull else s.modeNormal, circuit.mode1 == Mode.FULL, pal) {
+                    if (circuit.mode1 != Mode.FULL) {
+                        requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.FULL_MODE) { toggleMode() }
+                    } else {
+                        toggleMode()
+                    }
+                }
             }
             val headerToggleShape = RoundedCornerShape(6.dp)
             Box(
@@ -1390,7 +1439,16 @@ fun EditorScreen(
                 return@NameDialog
             }
             if (t.isNotBlank()) {
-                if (store.canSaveForCurrentMode()) {
+                val existingNames = store.names()
+                val maxP = com.legendAhmed.logiclab.core.model.GUEST_MAX_PROJECTS
+                if (isGuest && !existingNames.contains(t) && existingNames.size >= maxP) {
+                    Toast.makeText(
+                        ctx,
+                        if (s.isArabic) "وصلت إلى حد الضيف ($maxP مشاريع). سجّل الدخول لحفظ المزيد."
+                        else "Guest limit reached ($maxP projects). Sign in to save more.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else if (store.canSaveForCurrentMode()) {
                     if (store.save(t, circuit.serialize())) {
                         onProjectNameChanged(t)
                         store.recordOrgUserActivity(username, "Saved Project", "Saved circuit '$t'.", NotificationType.SYSTEM)
@@ -1422,21 +1480,30 @@ fun EditorScreen(
         ImportProjectDialog(
             pal = pal,
             onImportByKey = { key ->
-                val data = store.importByKey(key)
-                if (data == null) {
-                    s.noCircuitForKey(key)
+                if (!remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.SHARE_IMPORT_KEY)) {
+                    com.legendAhmed.logiclab.core.model.featureDisabledToast(
+                        com.legendAhmed.logiclab.core.model.AppFeatureFlag.SHARE_IMPORT_KEY,
+                        s.isArabic
+                    )
                 } else {
-                    commit()
-                    circuit.load(data)
-                    editorViewModel.setSelectedIds(emptySet())
-                    autosave()
-                    editorViewModel.setShowImportDialog(false)
-                    Toast.makeText(ctx, "${s.importedCircuitToast} ($key)", Toast.LENGTH_SHORT).show()
-                    null
+                    val data = store.importByKey(key)
+                    if (data == null) {
+                        s.noCircuitForKey(key)
+                    } else {
+                        commit()
+                        circuit.load(data)
+                        editorViewModel.setSelectedIds(emptySet())
+                        autosave()
+                        editorViewModel.setShowImportDialog(false)
+                        Toast.makeText(ctx, "${s.importedCircuitToast} ($key)", Toast.LENGTH_SHORT).show()
+                        null
+                    }
                 }
             },
             onImportFromLocal = {
-                localImportLauncher.launch(arrayOf("*/*"))
+                requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.STORAGE_LOCAL_EXPORT) {
+                    localImportLauncher.launch(arrayOf("*/*"))
+                }
             },
             onDismiss = { editorViewModel.setShowImportDialog(false) }
         )
@@ -1451,15 +1518,15 @@ fun EditorScreen(
                 Toast.makeText(ctx, "${s.copied}: $k", Toast.LENGTH_SHORT).show()
             },
             onExportToLocal = {
-                if (!perms.canSaveProject || !perms.canEditCircuit) {
-                    Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
-                    return@ExportProjectDialog
-                }
-                if (store.canSaveForCurrentMode()) {
-                    val safeName = projectName.ifBlank { "circuit" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
-                    localExportLauncher.launch("$safeName.md")
-                } else {
-                    onRequireFileSaveAuth(PendingFileAction.EDITOR_EXPORT_LOCAL_MD)
+                requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.STORAGE_LOCAL_EXPORT) {
+                    if (!perms.canSaveProject || !perms.canEditCircuit) {
+                        Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+                    } else if (store.canSaveForCurrentMode()) {
+                        val safeName = projectName.ifBlank { "circuit" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                        localExportLauncher.launch("$safeName.md")
+                    } else {
+                        onRequireFileSaveAuth(PendingFileAction.EDITOR_EXPORT_LOCAL_MD)
+                    }
                 }
             },
             onDismiss = { editorViewModel.setExportKey(null) }
@@ -1471,6 +1538,8 @@ fun EditorScreen(
             username = username,
             userRole = userRole,
             isLoggedIn = !isGuest,
+            nickname = userAcct?.nickname.orEmpty(),
+            googleDisplayName = googleDisplayName,
             dark = pal.dark,
             showGrid = showGrid,
             followSystem = followSystem,
@@ -1496,6 +1565,10 @@ fun EditorScreen(
             onRequestNotificationPermission = onRequestNotificationPermission,
             onRequestCameraPermission = onRequestCameraPermission,
             onRequestMicrophonePermission = onRequestMicrophonePermission,
+            onSaveNickname = { newNick ->
+                store.updateNickname(username, newNick)
+                editorViewModel.bumpPermVersion()
+            },
             onOpenAvatarPicker = {
                 editorViewModel.setShowSettings(false)
                 editorViewModel.setShowAvatarPicker(true)
@@ -1524,6 +1597,9 @@ fun EditorScreen(
                 editorViewModel.setShowSettings(false)
                 onDeleteAccount()
             },
+            onOpenDevConsole = onOpenDevConsole,
+            onCheckForUpdates = onCheckForUpdates,
+            onGoogleSignOut = onGoogleSignOut,
             onClose = { editorViewModel.setShowSettings(false) }
         )
     }

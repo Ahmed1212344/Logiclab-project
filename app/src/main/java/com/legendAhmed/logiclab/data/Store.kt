@@ -265,7 +265,11 @@ class Store(private val ctx: Context) {
                 avatarIcon = obj.optString("avatarIcon", ""),
                 avatarPhotoPath = obj.optString("avatarPhoto", "").ifBlank { null },
                 permissions = parsePermissions(obj.optJSONObject("perms")),
-                isOrgProvisioned = isProvisioned
+                isOrgProvisioned = isProvisioned,
+                firebaseUid = obj.optString("fbUid", "").ifBlank { null },
+                emailVerified = obj.optBoolean("fbVerified", false),
+                authProvider = obj.optString("authProv", "legacy_local").ifBlank { "legacy_local" },
+                nickname = obj.optString("nickname", "")
             )
         }.also { cachedUsers = it }
     }
@@ -288,6 +292,10 @@ class Store(private val ctx: Context) {
                 put("avatarPhoto", user.avatarPhotoPath ?: "")
                 put("perms", serializePermissions(user.permissions))
                 put("orgProv", user.isOrgProvisioned)
+                put("fbUid", user.firebaseUid ?: "")
+                put("fbVerified", user.emailVerified)
+                put("authProv", user.authProvider)
+                put("nickname", user.nickname)
             })
         }
         putString("users_json", arr.toString())
@@ -309,7 +317,10 @@ class Store(private val ctx: Context) {
         age: Int = 18,
         enrollToOrg: Boolean = false,
         enrollKey: String = "",
-        ar: Boolean = false
+        ar: Boolean = false,
+        firebaseUid: String? = null,
+        emailVerified: Boolean = false,
+        authProvider: String = "firebase_linked"
     ): Pair<Boolean, String?> {
         val clean = username.trim()
         val cleanEmail = email.trim()
@@ -318,6 +329,9 @@ class Store(private val ctx: Context) {
         }
         if (!isValidEmail(cleanEmail)) {
             return false to if (ar) "يرجى إدخال بريد إلكتروني صحيح." else "Please enter a valid email address."
+        }
+        if (firebaseUid.isNullOrBlank() || !emailVerified) {
+            return false to if (ar) "يجب التحقق من البريد الإلكتروني عبر Firebase أولاً." else "Please verify your email with Firebase first."
         }
         val matchedOrg = if (enrollToOrg) {
             organizationByEnrollKey(enrollKey)
@@ -331,6 +345,9 @@ class Store(private val ctx: Context) {
         if (current.any { it.email.isNotBlank() && it.email.equals(cleanEmail, ignoreCase = true) }) {
             return false to if (ar) "يوجد حساب مسجل بهذا البريد الإلكتروني بالفعل." else "An account with this email already exists."
         }
+        if (current.any { it.firebaseUid == firebaseUid }) {
+            return false to if (ar) "حساب Google هذا مرتبط بحساب آخر بالفعل." else "This Google account is already linked to another LogicLab account."
+        }
         current.add(
             UserAccount(
                 username = clean,
@@ -342,7 +359,10 @@ class Store(private val ctx: Context) {
                 organizationId = matchedOrg?.id,
                 customRoleTitle = if (matchedOrg != null) "Enrolled" else "Standard",
                 permissions = UserPermissions(),
-                isOrgProvisioned = false
+                isOrgProvisioned = false,
+                firebaseUid = firebaseUid,
+                emailVerified = true,
+                authProvider = authProvider
             )
         )
         saveUsers(current)
@@ -373,7 +393,10 @@ class Store(private val ctx: Context) {
         memberRoles: List<String>,
         orgKey: String,
         enrollKey: String = generateEnrollKey(),
-        ar: Boolean = false
+        ar: Boolean = false,
+        firebaseUid: String? = null,
+        emailVerified: Boolean = false,
+        authProvider: String = "firebase_linked"
     ): Pair<List<ProvisionedMemberInfo>?, String?> {
         val cleanOwner = ownerUsername.trim()
         val cleanEmail = ownerEmail.trim()
@@ -389,6 +412,9 @@ class Store(private val ctx: Context) {
         if (!isValidEmail(cleanEmail)) {
             return null to if (ar) "يرجى إدخال بريد إلكتروني صحيح." else "Please enter a valid email address."
         }
+        if (firebaseUid.isNullOrBlank() || !emailVerified) {
+            return null to if (ar) "يجب التحقق من بريد المالك عبر Firebase أولاً." else "Please verify the owner email with Firebase first."
+        }
         if (cleanOrg.isBlank() || cleanDept.isBlank() || cleanContact.isBlank()) {
             return null to if (ar) "يرجى ملء جميع بيانات المؤسسة." else "Please fill in all organization details."
         }
@@ -401,6 +427,9 @@ class Store(private val ctx: Context) {
         }
         if (current.any { it.email.isNotBlank() && it.email.equals(cleanEmail, ignoreCase = true) }) {
             return null to if (ar) "يوجد حساب مسجل بهذا البريد الإلكتروني بالفعل." else "An account with this email already exists."
+        }
+        if (current.any { it.firebaseUid == firebaseUid }) {
+            return null to if (ar) "حساب Google هذا مرتبط بحساب آخر بالفعل." else "This Google account is already linked to another LogicLab account."
         }
 
         val orgId = "org_${System.currentTimeMillis()}"
@@ -428,7 +457,10 @@ class Store(private val ctx: Context) {
             organizationId = orgId,
             customRoleTitle = "Owner",
             permissions = UserPermissions(),
-            isOrgProvisioned = false
+            isOrgProvisioned = false,
+            firebaseUid = firebaseUid,
+            emailVerified = true,
+            authProvider = authProvider
         )
         current.add(ownerAccount)
 
@@ -770,21 +802,157 @@ class Store(private val ctx: Context) {
         }
 
         // Transparently upgrade any legacy plaintext password to PBKDF2-HMAC-SHA256
-        if (!isHashedPassword(match.password)) {
+        val updatedMatch = if (!isHashedPassword(match.password)) {
+            val hashed = hashPassword(password)
             val upgraded = getUsers().map {
-                if (it.username.equals(match.username, ignoreCase = true)) it.copy(password = hashPassword(password)) else it
+                if (it.username.equals(match.username, ignoreCase = true)) it.copy(password = hashed) else it
             }
             saveUsers(upgraded)
+            match.copy(password = hashed)
+        } else match
+
+        // Pre-Firebase local accounts must be migrated to a verified Firebase account before access
+        if (updatedMatch.isLegacyUnverified()) {
+            return LoginResult.MigrationRequired(updatedMatch)
         }
 
-        putString("active_user", match.username)
+        putString("active_user", updatedMatch.username)
         recordOrgUserActivity(
-            actorUsername = match.username,
+            actorUsername = updatedMatch.username,
             title = "Signed In",
-            detail = "${match.username} signed into Logic Lab.",
+            detail = "${updatedMatch.username} signed into Logic Lab.",
             type = NotificationType.SYSTEM
         )
         return LoginResult.Success
+    }
+
+    fun userByUsername(username: String): UserAccount? =
+        getUsers().firstOrNull { it.username.equals(username.trim(), ignoreCase = true) }
+
+    fun legacyUnverifiedUsers(): List<UserAccount> =
+        getUsers().filter { it.isLegacyUnverified() }
+
+    /**
+     * Migrates a pre-Firebase local account to a verified Firebase UID & email,
+     * preserving all local projects, role, organization membership, teams, and settings.
+     */
+    fun migrateAccountToFirebase(
+        username: String,
+        firebaseUid: String,
+        verifiedEmail: String,
+        provider: String = "firebase_linked",
+        ar: Boolean = false
+    ): Pair<UserAccount?, String?> {
+        val cleanUid = firebaseUid.trim()
+        val cleanEmail = verifiedEmail.trim().lowercase()
+        if (cleanUid.isBlank() || cleanEmail.length < 3) {
+            return null to if (ar) "يلزم التحقق من حساب Firebase." else "Verified Firebase account is required."
+        }
+        val current = getUsers()
+        val target = current.firstOrNull { it.username.equals(username.trim(), ignoreCase = true) }
+            ?: return null to if (ar) "الحساب غير موجود." else "Account not found."
+        val conflictUid = current.firstOrNull {
+            !it.username.equals(target.username, ignoreCase = true) && it.firebaseUid == cleanUid
+        }
+        if (conflictUid != null) {
+            return null to if (ar) {
+                "حساب Google هذا مرتبط بالفعل بالحساب '${conflictUid.username}'."
+            } else {
+                "This Google account is already linked to '${conflictUid.username}'."
+            }
+        }
+        val migrated = target.copy(
+            email = cleanEmail,
+            firebaseUid = cleanUid,
+            emailVerified = true,
+            authProvider = provider
+        )
+        saveUsers(current.map {
+            if (it.username.equals(target.username, ignoreCase = true)) migrated else it
+        })
+        putString("active_user", migrated.username)
+        recordOrgUserActivity(
+            actorUsername = migrated.username,
+            title = "Account Migrated",
+            detail = "${migrated.username} migrated to verified Firebase account ($cleanEmail).",
+            type = NotificationType.SYSTEM
+        )
+        return migrated to null
+    }
+
+    /**
+     * Signs in directly with a verified Google Firebase account:
+     * 1. Reuses any workspace already linked to this firebaseUid.
+     * 2. Auto-migrates an existing unverified local account with the same verified email.
+     * 3. Otherwise provisions a new verified workspace for this Google account.
+     */
+    fun findOrLinkGoogleAccount(
+        firebaseUid: String,
+        email: String,
+        displayName: String = ""
+    ): Pair<UserAccount, Boolean> {
+        val cleanUid = firebaseUid.trim()
+        val cleanEmail = email.trim().lowercase()
+        val current = getUsers().toMutableList()
+
+        val byUid = current.firstOrNull { it.firebaseUid == cleanUid }
+        if (byUid != null) {
+            val updated = if (cleanEmail.isNotBlank() && (!byUid.emailVerified || byUid.email != cleanEmail)) {
+                byUid.copy(email = cleanEmail, emailVerified = true)
+            } else byUid
+            if (updated != byUid) {
+                saveUsers(current.map { if (it.username == byUid.username) updated else it })
+            }
+            putString("active_user", updated.username)
+            return updated to false
+        }
+
+        val byEmail = if (cleanEmail.isNotBlank()) {
+            current.firstOrNull { it.email.isNotBlank() && it.email.equals(cleanEmail, ignoreCase = true) }
+        } else null
+        if (byEmail != null) {
+            val wasLegacy = byEmail.isLegacyUnverified()
+            val linked = byEmail.copy(
+                email = cleanEmail,
+                firebaseUid = cleanUid,
+                emailVerified = true,
+                authProvider = if (wasLegacy) "firebase_linked" else byEmail.authProvider
+            )
+            saveUsers(current.map { if (it.username == byEmail.username) linked else it })
+            putString("active_user", linked.username)
+            return linked to wasLegacy
+        }
+
+        // Create a fresh verified local workspace for this Google user
+        val baseHandle = displayName.trim().ifBlank { cleanEmail.substringBefore('@') }
+            .replace(Regex("[^a-zA-Z0-9_ ]"), "")
+            .trim()
+            .take(24)
+            .ifBlank { "LogicUser" }
+        var candidate = baseHandle
+        var idx = 2
+        while (current.any { it.username.equals(candidate, ignoreCase = true) }) {
+            candidate = "${baseHandle}_$idx"
+            idx++
+        }
+        val created = UserAccount(
+            username = candidate,
+            email = cleanEmail,
+            password = hashPassword(generateTempPassword() + generateTempPassword()),
+            role = UserRole.USER,
+            plan = "Basic",
+            age = 18,
+            customRoleTitle = "Standard",
+            permissions = UserPermissions(),
+            isOrgProvisioned = false,
+            firebaseUid = cleanUid,
+            emailVerified = true,
+            authProvider = "google"
+        )
+        current.add(created)
+        saveUsers(current)
+        putString("active_user", created.username)
+        return created to false
     }
 
     fun switchUser(username: String): Boolean {
@@ -1211,6 +1379,14 @@ class Store(private val ctx: Context) {
             detail = if (photoUri != null) "$username set a custom profile photo." else "$username changed profile icon.",
             type = NotificationType.SYSTEM
         )
+    }
+
+    fun updateNickname(username: String, nickname: String) {
+        val clean = nickname.trim().take(40)
+        val updated = getUsers().map { u ->
+            if (u.username.equals(username, ignoreCase = true)) u.copy(nickname = clean) else u
+        }
+        saveUsers(updated)
     }
 
     fun darkPref(): Int = dsInt("${prefix()}dark", -1)
@@ -2029,4 +2205,33 @@ class Store(private val ctx: Context) {
             }
         }
     }
+
+    // --- 6. Remote Control Device ID & Offline Policy Cache ---
+    /**
+     * Returns a random, app-scoped installation identifier (no hardware identifiers).
+     * Persisted once in DataStore so blacklist/whitelist targeting remains stable across restarts.
+     */
+    fun installId(): String {
+        val key = "remote_install_id"
+        val existing = dsString(key, null)?.trim()
+        if (!existing.isNullOrBlank() && existing.matches(Regex("^[a-zA-Z0-9_\\-]{4,64}$"))) {
+            return existing
+        }
+        val generated = "d_" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+        putString(key, generated)
+        return generated
+    }
+
+    fun cachedRemotePolicyJson(): String? = dsString("remote_policy_cache_json", null)
+
+    fun saveCachedRemotePolicyJson(json: String) {
+        putString("remote_policy_cache_json", json)
+    }
+
+    fun cachedAccessRulesJson(): String? = dsString("remote_access_rules_cache_json", null)
+
+    fun saveCachedAccessRulesJson(json: String) {
+        putString("remote_access_rules_cache_json", json)
+    }
 }
+

@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.update
 import java.util.Base64
 
 data class LoginUiState(
+    val authMethod: String = "google",
     val isRegister: Boolean = false,
     val identifier: String = "",
     val email: String = "",
@@ -24,9 +25,9 @@ data class LoginUiState(
     val loginOrgKey: String = "",
     val enrollToOrg: Boolean = false,
     val enrollKey: String = "",
-    val sentOtp: String? = null,
-    val otpInput: String = "",
     val emailVerified: Boolean = false,
+    val verifiedFirebaseUid: String? = null,
+    val verifiedFirebaseEmail: String? = null,
     val orgName: String = "",
     val orgDepartment: String = "",
     val orgContact: String = "",
@@ -47,6 +48,7 @@ class LoginViewModel(
 ) : ViewModel() {
 
     companion object {
+        private const val K_AUTH_METHOD = "login_auth_method"
         private const val K_IS_REGISTER = "login_is_register"
         private const val K_IDENTIFIER = "login_identifier"
         private const val K_EMAIL = "login_email"
@@ -56,9 +58,9 @@ class LoginViewModel(
         private const val K_LOGIN_ORG_KEY = "login_org_key"
         private const val K_ENROLL_TO_ORG = "login_enroll_to_org"
         private const val K_ENROLL_KEY = "login_enroll_key"
-        private const val K_SENT_OTP = "login_sent_otp"
-        private const val K_OTP_INPUT = "login_otp_input"
         private const val K_EMAIL_VERIFIED = "login_email_verified"
+        private const val K_VERIFIED_FB_UID = "login_verified_fb_uid"
+        private const val K_VERIFIED_FB_EMAIL = "login_verified_fb_email"
         private const val K_ORG_NAME = "login_org_name"
         private const val K_ORG_DEPT = "login_org_dept"
         private const val K_ORG_CONTACT = "login_org_contact"
@@ -82,6 +84,7 @@ class LoginViewModel(
 
     private val _uiState = MutableStateFlow(
         LoginUiState(
+            authMethod = savedStateHandle.get<String>(K_AUTH_METHOD) ?: "google",
             isRegister = savedStateHandle.get<Boolean>(K_IS_REGISTER) ?: false,
             identifier = savedStateHandle.get<String>(K_IDENTIFIER) ?: "",
             email = savedStateHandle.get<String>(K_EMAIL) ?: "",
@@ -92,9 +95,9 @@ class LoginViewModel(
             loginOrgKey = savedStateHandle.get<String>(K_LOGIN_ORG_KEY) ?: "",
             enrollToOrg = savedStateHandle.get<Boolean>(K_ENROLL_TO_ORG) ?: false,
             enrollKey = savedStateHandle.get<String>(K_ENROLL_KEY) ?: "",
-            sentOtp = savedStateHandle.get<String>(K_SENT_OTP),
-            otpInput = savedStateHandle.get<String>(K_OTP_INPUT) ?: "",
             emailVerified = savedStateHandle.get<Boolean>(K_EMAIL_VERIFIED) ?: false,
+            verifiedFirebaseUid = savedStateHandle.get<String>(K_VERIFIED_FB_UID),
+            verifiedFirebaseEmail = savedStateHandle.get<String>(K_VERIFIED_FB_EMAIL),
             orgName = savedStateHandle.get<String>(K_ORG_NAME) ?: "",
             orgDepartment = savedStateHandle.get<String>(K_ORG_DEPT) ?: "",
             orgContact = savedStateHandle.get<String>(K_ORG_CONTACT) ?: "",
@@ -132,44 +135,64 @@ class LoginViewModel(
         _uiState.update { it.copy(identifier = v, error = null) }
     }
 
+    fun setAuthMethod(method: String) {
+        val clean = if (method == "account") "account" else "google"
+        savedStateHandle[K_AUTH_METHOD] = clean
+        savedStateHandle[K_ERROR] = null
+        _uiState.update { it.copy(authMethod = clean, error = null) }
+    }
+
     fun setEmail(v: String) {
+        val matchesVerified = _uiState.value.verifiedFirebaseEmail?.equals(v.trim(), ignoreCase = true) == true
         savedStateHandle[K_EMAIL] = v
-        savedStateHandle[K_EMAIL_VERIFIED] = false
-        savedStateHandle[K_SENT_OTP] = null
-        savedStateHandle[K_OTP_INPUT] = ""
+        savedStateHandle[K_EMAIL_VERIFIED] = matchesVerified
+        if (!matchesVerified) {
+            savedStateHandle[K_VERIFIED_FB_UID] = null
+            savedStateHandle[K_VERIFIED_FB_EMAIL] = null
+        }
         savedStateHandle[K_ERROR] = null
         _uiState.update {
             it.copy(
                 email = v,
-                emailVerified = false,
-                sentOtp = null,
-                otpInput = "",
+                emailVerified = matchesVerified,
+                verifiedFirebaseUid = if (matchesVerified) it.verifiedFirebaseUid else null,
+                verifiedFirebaseEmail = if (matchesVerified) it.verifiedFirebaseEmail else null,
                 error = null
             )
         }
     }
 
-    fun setSentOtp(code: String) {
-        savedStateHandle[K_SENT_OTP] = code
-        savedStateHandle[K_EMAIL_VERIFIED] = false
-        savedStateHandle[K_OTP_INPUT] = ""
+    fun setFirebaseVerified(uid: String, email: String) {
+        val cleanEmail = email.trim().lowercase()
+        savedStateHandle[K_EMAIL] = cleanEmail
+        savedStateHandle[K_EMAIL_VERIFIED] = true
+        savedStateHandle[K_VERIFIED_FB_UID] = uid
+        savedStateHandle[K_VERIFIED_FB_EMAIL] = cleanEmail
         savedStateHandle[K_ERROR] = null
         _uiState.update {
-            it.copy(sentOtp = code, emailVerified = false, otpInput = "", error = null)
+            it.copy(
+                email = cleanEmail,
+                emailVerified = true,
+                verifiedFirebaseUid = uid,
+                verifiedFirebaseEmail = cleanEmail,
+                error = null
+            )
         }
     }
 
-    fun setOtpInput(raw: String) {
-        val clean = raw.filter { it.isDigit() }.take(6)
-        savedStateHandle[K_OTP_INPUT] = clean
+    fun clearFirebaseVerification() {
+        savedStateHandle[K_EMAIL_VERIFIED] = false
+        savedStateHandle[K_VERIFIED_FB_UID] = null
+        savedStateHandle[K_VERIFIED_FB_EMAIL] = null
         savedStateHandle[K_ERROR] = null
-        _uiState.update { it.copy(otpInput = clean, error = null) }
-    }
-
-    fun setEmailVerified(verified: Boolean) {
-        savedStateHandle[K_EMAIL_VERIFIED] = verified
-        savedStateHandle[K_ERROR] = null
-        _uiState.update { it.copy(emailVerified = verified, error = null) }
+        _uiState.update {
+            it.copy(
+                emailVerified = false,
+                verifiedFirebaseUid = null,
+                verifiedFirebaseEmail = null,
+                error = null
+            )
+        }
     }
 
     fun setPassword(v: String) {

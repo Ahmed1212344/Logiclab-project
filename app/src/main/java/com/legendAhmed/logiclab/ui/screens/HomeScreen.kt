@@ -169,6 +169,9 @@ fun HomeScreen(
     onRequireLogin: () -> Unit = onSwitchToLogin,
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit = {},
+    onOpenDevConsole: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onGoogleSignOut: () -> Unit = {},
     homeViewModel: HomeViewModel = viewModel()
 ) {
     val s = LocalAppStrings.current
@@ -189,9 +192,42 @@ fun HomeScreen(
     val names = remember(version, activeUserName, storageMode, externalFolderName) { store.names() }
     val userAcct = remember(version, activeUserName, isGuest) { if (isGuest) null else store.currentUserAccount() }
     val username = userAcct?.username ?: if (isGuest) "Guest" else activeUserName
+    val googleDisplayName = remember(activeUserName, isGuest) {
+        if (isGuest) "" else com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.displayName.orEmpty()
+    }
+    val displayName = userAcct?.displayName(googleDisplayName) ?: username
     val userRole = userAcct?.role ?: UserRole.USER
     val customRoleTitle = userAcct?.customRoleTitle ?: ""
-    val perms = remember(version, activeUserName, isGuest) { if (isGuest) UserPermissions() else store.effectivePermissions() }
+    val remotePolicy = com.legendAhmed.logiclab.core.model.LocalEffectivePolicy.current
+    val basePerms = remember(version, activeUserName, isGuest) { if (isGuest) UserPermissions() else store.effectivePermissions() }
+    val perms = remember(basePerms, remotePolicy, isGuest) {
+        basePerms.copy(
+            canCreateProject = basePerms.canCreateProject && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.PROJECTS_CREATE),
+            canDeleteProject = basePerms.canDeleteProject && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.PROJECTS_DELETE),
+            canEditCircuit = basePerms.canEditCircuit && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.EDITOR_MODIFY),
+            canSaveProject = basePerms.canSaveProject && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.PROJECTS_EDIT),
+            canUseFullMode = !isGuest && basePerms.canUseFullMode && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.FULL_MODE),
+            canShareExport = !isGuest && basePerms.canShareExport && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.SHARE_EXPORT_KEY),
+            canImport = !isGuest && basePerms.canImport && (
+                remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.SHARE_IMPORT_KEY) ||
+                    remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.STORAGE_LOCAL_EXPORT)
+                )
+        )
+    }
+    val guestLimitReached = isGuest && names.size >= com.legendAhmed.logiclab.core.model.GUEST_MAX_PROJECTS
+    fun showGuestLimitToast() {
+        val maxP = com.legendAhmed.logiclab.core.model.GUEST_MAX_PROJECTS
+        Toast.makeText(
+            ctx,
+            if (s.isArabic) "وصلت إلى حد الضيف ($maxP مشاريع). سجّل الدخول لفتح الحساب الكامل."
+            else "Guest limit reached ($maxP projects). Sign in for unlimited projects.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+    fun requireFlag(flag: com.legendAhmed.logiclab.core.model.AppFeatureFlag, action: () -> Unit) {
+        if (remotePolicy.isEnabled(flag)) action()
+        else Toast.makeText(ctx, com.legendAhmed.logiclab.core.model.featureDisabledToast(flag, s.isArabic), Toast.LENGTH_SHORT).show()
+    }
     val unreadNotifs = remember(version, activeUserName, isGuest) { if (isGuest) 0 else store.unreadNotificationCount(username) }
     val notifications = remember(version, activeUserName, isGuest) { if (isGuest) emptyList() else store.notificationsForUser(username) }
 
@@ -249,7 +285,10 @@ fun HomeScreen(
             pendingTemplate?.let { buildDemo(circuit, it) }
         }
         history.clear()
-        val finalName = if (allowSave && store.save(targetName, circuit.serialize())) {
+        val finalName = if (allowSave && guestLimitReached && !names.contains(targetName)) {
+            showGuestLimitToast()
+            ""
+        } else if (allowSave && store.save(targetName, circuit.serialize())) {
             store.recordOrgUserActivity(
                 actorUsername = username,
                 title = "Created Project",
@@ -270,6 +309,9 @@ fun HomeScreen(
     fun executeCopyProject(origName: String, origData: String, newName: String) {
         if (!perms.canSaveProject || !perms.canEditCircuit) {
             Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+            homeViewModel.clearCopyProject()
+        } else if (guestLimitReached && !names.contains(newName)) {
+            showGuestLimitToast()
             homeViewModel.clearCopyProject()
         } else if (store.save(newName, origData)) {
             store.recordOrgUserActivity(
@@ -312,6 +354,10 @@ fun HomeScreen(
     }
 
     fun executeRestoreDeleted(snap: DeletedProjectSnapshot) {
+        if (guestLimitReached && !names.contains(snap.name)) {
+            showGuestLimitToast()
+            return
+        }
         if (store.save(snap.name, snap.data)) {
             if (!isGuest) {
                 store.setProjectPublic(snap.name, snap.isPublic)
@@ -408,7 +454,11 @@ fun HomeScreen(
                                     .clip(controlShape)
                                     .background(pal.card)
                                     .border(1.dp, pal.border, controlShape)
-                                    .clickable { homeViewModel.setShowNotifications(true) }
+                                    .clickable {
+                                        requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.ACCOUNTS_NOTIFICATIONS) {
+                                            homeViewModel.setShowNotifications(true)
+                                        }
+                                    }
                                     .testTag("notifications_bell_button"),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -439,7 +489,7 @@ fun HomeScreen(
                                 }
                             }
                             UserProfileHeader(
-                                username = username,
+                                username = displayName,
                                 role = userRole,
                                 customRoleTitle = customRoleTitle,
                                 avatarIcon = userAcct?.avatarIcon ?: "",
@@ -505,11 +555,17 @@ fun HomeScreen(
                                     .background(if (selected) pal.primary else pal.card)
                                     .border(1.dp, if (selected) pal.primary else pal.border, controlShape)
                                     .clickable {
-                                        if (i == 2 && isGuest) {
-                                            Toast.makeText(ctx, s.signInTeamsToast, Toast.LENGTH_SHORT).show()
-                                            onRequireLogin()
-                                        } else {
-                                            onSelectHomeTab(i)
+                                        when (i) {
+                                            1 -> requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.LEARN_TAB) { onSelectHomeTab(i) }
+                                            2 -> requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.TEAMS_TAB) {
+                                                if (isGuest) {
+                                                    Toast.makeText(ctx, s.signInTeamsToast, Toast.LENGTH_SHORT).show()
+                                                    onRequireLogin()
+                                                } else {
+                                                    onSelectHomeTab(i)
+                                                }
+                                            }
+                                            else -> onSelectHomeTab(i)
                                         }
                                     }
                                     .padding(horizontal = 12.dp, vertical = 8.dp)
@@ -523,7 +579,7 @@ fun HomeScreen(
                                 .clip(controlShape)
                                 .background(pal.card)
                                 .border(1.dp, pal.border, controlShape)
-                                .clickable { onQuickToggleLanguage() }
+                                .clickable { requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.APPEARANCE_LANGUAGE, onQuickToggleLanguage) }
                                 .padding(horizontal = 10.dp)
                                 .testTag("home_lang_toggle_button"),
                             contentAlignment = Alignment.Center
@@ -541,7 +597,7 @@ fun HomeScreen(
                                 .clip(controlShape)
                                 .background(pal.card)
                                 .border(1.dp, pal.border, controlShape)
-                                .clickable { onTheme() },
+                                .clickable { requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.APPEARANCE_THEME, onTheme) },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -552,7 +608,7 @@ fun HomeScreen(
                             )
                         }
                     }
-                    if (homeTab == 0 || homeTab == 1) {
+                    if ((homeTab == 0 || homeTab == 1) && remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.PROJECTS_SEARCH)) {
                         Spacer(Modifier.height(10.dp))
                         OutlinedTextField(
                             value = searchQuery,
@@ -646,6 +702,51 @@ fun HomeScreen(
                         contentPadding = PaddingValues(16.dp, 16.dp, 16.dp, 130.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (isGuest) {
+                            item(key = "guest_limit_banner") {
+                                val maxP = com.legendAhmed.logiclab.core.model.GUEST_MAX_PROJECTS
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(controlShape)
+                                        .background(pal.primary.copy(alpha = 0.08f))
+                                        .border(1.dp, pal.primary.copy(alpha = 0.45f), controlShape)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                        .testTag("guest_mode_banner"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(
+                                            text = if (s.isArabic) "وضع الضيف (${names.size}/$maxP مشاريع)"
+                                            else "Guest Mode (${names.size}/$maxP projects)",
+                                            color = pal.primary,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (s.isArabic) "الوضع العادي فقط • بدون فرق أو تصدير"
+                                            else "Normal mode only · No Teams or Export",
+                                            color = pal.sub,
+                                            fontSize = 11.sp
+                                        )
+                                    }
+                                    OutlinedButton(
+                                        onClick = onRequireLogin,
+                                        border = BorderStroke(1.dp, pal.primary),
+                                        shape = controlShape,
+                                        modifier = Modifier.height(48.dp).testTag("guest_banner_upgrade_button")
+                                    ) {
+                                        Text(
+                                            if (s.isArabic) "تسجيل الدخول" else "Sign In",
+                                            color = pal.primary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         items(filteredNames, key = { it }) { n ->
                         val data = remember(n, version, activeUserName, storageMode) { store.read(n) }
                         val isPublic = remember(n, version, activeUserName, isGuest) {
@@ -666,7 +767,11 @@ fun HomeScreen(
                                 .clip(controlShape)
                                 .background(pal.card)
                                 .border(1.dp, pal.border, controlShape)
-                                .clickable { open(n, data) }
+                                .clickable {
+                                    requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.PROJECTS_EDIT) {
+                                        open(n, data)
+                                    }
+                                }
                                 .padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 4.dp)
                         ) {
                             Row(
@@ -709,17 +814,19 @@ fun HomeScreen(
                                     modifier = Modifier
                                         .heightIn(min = 48.dp)
                                         .clickable {
-                                            if (isGuest) {
-                                                Toast.makeText(ctx, s.signInPublishToast, Toast.LENGTH_SHORT).show()
-                                                onRequireLogin()
-                                            } else {
-                                                store.setProjectPublic(n, !isPublic)
-                                                homeViewModel.bumpVersion()
-                                                Toast.makeText(
-                                                    ctx,
-                                                    if (!isPublic) s.markedPublicToast(n) else s.markedPrivateToast(n),
-                                                    Toast.LENGTH_SHORT
-                                                ).show()
+                                            requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.TEAMS_PUBLIC_PROJECTS) {
+                                                if (isGuest) {
+                                                    Toast.makeText(ctx, s.signInPublishToast, Toast.LENGTH_SHORT).show()
+                                                    onRequireLogin()
+                                                } else {
+                                                    store.setProjectPublic(n, !isPublic)
+                                                    homeViewModel.bumpVersion()
+                                                    Toast.makeText(
+                                                        ctx,
+                                                        if (!isPublic) s.markedPublicToast(n) else s.markedPrivateToast(n),
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
                                             }
                                         }
                                         .testTag("visibility_toggle_$n"),
@@ -751,10 +858,12 @@ fun HomeScreen(
                                 Spacer(Modifier.weight(1f))
                                 IconButton(
                                     onClick = {
-                                        if (!perms.canSaveProject || !perms.canEditCircuit) {
-                                            Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            homeViewModel.startRenameProject(n, data, isPublic)
+                                        requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.PROJECTS_RENAME) {
+                                            if (!perms.canSaveProject || !perms.canEditCircuit) {
+                                                Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                homeViewModel.startRenameProject(n, data, isPublic)
+                                            }
                                         }
                                     },
                                     modifier = Modifier.testTag("rename_project_$n")
@@ -768,14 +877,16 @@ fun HomeScreen(
                                 }
                                 IconButton(
                                     onClick = {
-                                        if (!perms.canCreateProject) {
-                                            Toast.makeText(ctx, s.permDisabledCreate, Toast.LENGTH_SHORT).show()
-                                        } else if (!perms.canSaveProject || !perms.canEditCircuit) {
-                                            Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
-                                        } else if (isFullMode && !perms.canUseFullMode) {
-                                            Toast.makeText(ctx, s.permDisabledFull, Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            homeViewModel.startCopyProject(n, data)
+                                        requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.PROJECTS_COPY) {
+                                            if (!perms.canCreateProject) {
+                                                Toast.makeText(ctx, s.permDisabledCreate, Toast.LENGTH_SHORT).show()
+                                            } else if (!perms.canSaveProject || !perms.canEditCircuit) {
+                                                Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+                                            } else if (isFullMode && !perms.canUseFullMode) {
+                                                Toast.makeText(ctx, s.permDisabledFull, Toast.LENGTH_SHORT).show()
+                                            } else {
+                                                homeViewModel.startCopyProject(n, data)
+                                            }
                                         }
                                     },
                                     modifier = Modifier.testTag("copy_project_$n")
@@ -929,23 +1040,27 @@ fun HomeScreen(
                                                 .border(1.dp, pal.border, RoundedCornerShape(4.dp))
                                                 .padding(10.dp)
                                         )
-                                        CircuitPreviewCanvas(
-                                            lessonKey = l.key,
-                                            pal = pal,
-                                            modifier = Modifier
-                                                .weight(1.25f)
-                                                .testTag("lesson_preview_${l.key}")
-                                        )
+                                        if (remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.LEARN_PREVIEWS)) {
+                                            CircuitPreviewCanvas(
+                                                lessonKey = l.key,
+                                                pal = pal,
+                                                modifier = Modifier
+                                                    .weight(1.25f)
+                                                    .testTag("lesson_preview_${l.key}")
+                                            )
+                                        }
                                     }
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 Pill(s.loadCircuit, true, pal) {
-                                    if (l.mode == Mode.FULL && !perms.canUseFullMode) {
-                                        Toast.makeText(ctx, s.permDisabledFull, Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        val c = Circuit()
-                                        buildDemo(c, l.key)
-                                        open("", c.serialize())
+                                    requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.LEARN_LOAD_TEMPLATE) {
+                                        if (l.mode == Mode.FULL && !perms.canUseFullMode) {
+                                            Toast.makeText(ctx, s.permDisabledFull, Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            val c = Circuit()
+                                            buildDemo(c, l.key)
+                                            open("", c.serialize())
+                                        }
                                     }
                                 }
                             }
@@ -1000,14 +1115,14 @@ fun HomeScreen(
                     )
                     TextButton(
                         onClick = {
-                            if (!perms.canSaveProject || !perms.canEditCircuit) {
-                                Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
-                                return@TextButton
-                            }
-                            if (store.canSaveForCurrentMode()) {
-                                executeRestoreDeleted(snap)
-                            } else {
-                                onRequireFileSaveAuth(PendingFileAction.HOME_RESTORE_DELETED)
+                            requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.PROJECTS_UNDO_DELETE) {
+                                if (!perms.canSaveProject || !perms.canEditCircuit) {
+                                    Toast.makeText(ctx, s.permDisabledSave, Toast.LENGTH_SHORT).show()
+                                } else if (store.canSaveForCurrentMode()) {
+                                    executeRestoreDeleted(snap)
+                                } else {
+                                    onRequireFileSaveAuth(PendingFileAction.HOME_RESTORE_DELETED)
+                                }
                             }
                         },
                         modifier = Modifier.testTag("undo_delete_project_button")
@@ -1035,17 +1150,17 @@ fun HomeScreen(
                     .clip(controlShape)
                     .background(pal.primary)
                     .clickable {
-                        if (perms.canCreateProject) {
-                            homeViewModel.setChooserOpen(true)
-                        } else {
-                            Toast.makeText(ctx, s.permDisabledCreate, Toast.LENGTH_SHORT).show()
+                        when {
+                            !perms.canCreateProject -> Toast.makeText(ctx, s.permDisabledCreate, Toast.LENGTH_SHORT).show()
+                            guestLimitReached -> showGuestLimitToast()
+                            else -> homeViewModel.setChooserOpen(true)
                         }
                     }
                     .padding(horizontal = 18.dp, vertical = 13.dp)
                     .testTag("new_project_button"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                if (!perms.canCreateProject) {
+                if (!perms.canCreateProject || guestLimitReached) {
                     Icon(Icons.Default.Lock, contentDescription = s.locked, tint = Color.White, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                 }
@@ -1083,16 +1198,25 @@ fun HomeScreen(
         ImportProjectDialog(
             pal = pal,
             onImportByKey = { key ->
-                val data = store.importByKey(key)
-                if (data == null) {
-                    s.noCircuitForKey(key)
+                if (!remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.SHARE_IMPORT_KEY)) {
+                    com.legendAhmed.logiclab.core.model.featureDisabledToast(
+                        com.legendAhmed.logiclab.core.model.AppFeatureFlag.SHARE_IMPORT_KEY,
+                        s.isArabic
+                    )
                 } else {
-                    homeViewModel.startNewFromImport(data, "Shared $key")
-                    null
+                    val data = store.importByKey(key)
+                    if (data == null) {
+                        s.noCircuitForKey(key)
+                    } else {
+                        homeViewModel.startNewFromImport(data, "Shared $key")
+                        null
+                    }
                 }
             },
             onImportFromLocal = {
-                localImportLauncher.launch(arrayOf("*/*"))
+                requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.STORAGE_LOCAL_EXPORT) {
+                    localImportLauncher.launch(arrayOf("*/*"))
+                }
             },
             onDismiss = { homeViewModel.setShowImportDialog(false) }
         )
@@ -1165,6 +1289,8 @@ fun HomeScreen(
             username = username,
             userRole = userRole,
             isLoggedIn = !isGuest,
+            nickname = userAcct?.nickname.orEmpty(),
+            googleDisplayName = googleDisplayName,
             dark = pal.dark,
             showGrid = showGrid,
             followSystem = followSystem,
@@ -1196,6 +1322,10 @@ fun HomeScreen(
             onRequestNotificationPermission = onRequestNotificationPermission,
             onRequestCameraPermission = onRequestCameraPermission,
             onRequestMicrophonePermission = onRequestMicrophonePermission,
+            onSaveNickname = { newNick ->
+                store.updateNickname(username, newNick)
+                homeViewModel.bumpVersion()
+            },
             onOpenAvatarPicker = {
                 homeViewModel.setShowSettings(false)
                 homeViewModel.setShowAvatarPicker(true)
@@ -1223,6 +1353,9 @@ fun HomeScreen(
                 homeViewModel.setShowSettings(false)
                 onDeleteAccount()
             },
+            onOpenDevConsole = onOpenDevConsole,
+            onCheckForUpdates = onCheckForUpdates,
+            onGoogleSignOut = onGoogleSignOut,
             onClose = { homeViewModel.setShowSettings(false) }
         )
     }

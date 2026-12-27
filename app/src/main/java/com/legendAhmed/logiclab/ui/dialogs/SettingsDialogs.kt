@@ -1,6 +1,8 @@
 package com.legendAhmed.logiclab.ui.dialogs
 
+import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,11 +29,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Face
@@ -42,6 +46,7 @@ import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Security
@@ -52,7 +57,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -327,6 +334,8 @@ fun SettingsDialog(
     username: String,
     userRole: UserRole,
     isLoggedIn: Boolean,
+    nickname: String = "",
+    googleDisplayName: String = "",
     dark: Boolean,
     showGrid: Boolean,
     followSystem: Boolean,
@@ -352,6 +361,7 @@ fun SettingsDialog(
     onRequestNotificationPermission: () -> Unit = {},
     onRequestCameraPermission: () -> Unit = {},
     onRequestMicrophonePermission: () -> Unit = {},
+    onSaveNickname: (String) -> Unit = {},
     onOpenAvatarPicker: () -> Unit = {},
     onOpenOrganizationPanel: () -> Unit,
     onSwitchUser: () -> Unit,
@@ -360,12 +370,32 @@ fun SettingsDialog(
     onOpenCredits: () -> Unit,
     onLogout: () -> Unit,
     onDeleteAccount: () -> Unit = {},
+    onOpenDevConsole: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onGoogleSignOut: () -> Unit = {},
     onClose: () -> Unit
 ) {
     val s = LocalAppStrings.current
     val activeLang = LocalAppLanguage.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val policy = com.legendAhmed.logiclab.core.model.LocalEffectivePolicy.current
+    val isAr = s.isArabic
     val controlShape = RoundedCornerShape(6.dp)
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showUpdateStatusDialog by remember { mutableStateOf(false) }
+    val defaultDisplayName = remember(googleDisplayName, username) {
+        googleDisplayName.trim().ifBlank { username }
+    }
+    var nicknameInput by remember(nickname, defaultDisplayName) {
+        mutableStateOf(nickname.trim().ifBlank { defaultDisplayName })
+    }
+    val effectiveDisplayName = nickname.trim().ifBlank { defaultDisplayName }
+
+    fun requireFlag(flag: com.legendAhmed.logiclab.core.model.AppFeatureFlag, action: () -> Unit) {
+        if (policy.isEnabled(flag)) action()
+        else Toast.makeText(ctx, com.legendAhmed.logiclab.core.model.featureDisabledToast(flag, isAr), Toast.LENGTH_SHORT).show()
+    }
 
     AlertDialog(
         onDismissRequest = onClose,
@@ -375,7 +405,7 @@ fun SettingsDialog(
             Column {
                 Text(s.settingsTitle, color = pal.ink, fontWeight = FontWeight.Bold)
                 Text(
-                    if (isLoggedIn) s.signedInAs(username, if (userRole == UserRole.ORGANIZATION) s.roleOrganization else s.roleUser)
+                    if (isLoggedIn) s.signedInAs(effectiveDisplayName, if (userRole == UserRole.ORGANIZATION) s.roleOrganization else s.roleUser)
                     else s.guestPrefsSub,
                     color = pal.sub,
                     fontSize = 12.sp
@@ -391,8 +421,63 @@ fun SettingsDialog(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 if (isLoggedIn) {
+                    Text(
+                        if (isAr) "الاسم المستعار" else "Nickname",
+                        color = pal.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = nicknameInput,
+                            onValueChange = { nicknameInput = it.take(40) },
+                            label = {
+                                Text(
+                                    if (isAr) "الاسم الظاهر" else "Display name",
+                                    fontSize = 12.sp
+                                )
+                            },
+                            placeholder = {
+                                Text(defaultDisplayName, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            },
+                            singleLine = true,
+                            shape = controlShape,
+                            modifier = Modifier.weight(1f).testTag("settings_nickname_input")
+                        )
+                        Button(
+                            onClick = {
+                                val cleaned = nicknameInput.trim()
+                                // Store empty string when equal to Google default so it stays linked to Google name
+                                val valueToSave = if (cleaned.equals(defaultDisplayName, ignoreCase = false)) "" else cleaned
+                                onSaveNickname(valueToSave)
+                                nicknameInput = cleaned.ifBlank { defaultDisplayName }
+                                Toast.makeText(
+                                    ctx,
+                                    if (isAr) "تم حفظ الاسم المستعار" else "Nickname saved",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            shape = controlShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = pal.primary, contentColor = Color.White),
+                            modifier = Modifier.height(52.dp).testTag("settings_save_nickname_button")
+                        ) {
+                            Text(if (isAr) "حفظ" else "Save", fontWeight = FontWeight.Bold, fontSize = 12.5.sp)
+                        }
+                    }
+                    if (googleDisplayName.isNotBlank()) {
+                        Text(
+                            if (isAr) "الافتراضي من حساب Google: $googleDisplayName"
+                            else "Default from Google account: $googleDisplayName",
+                            color = pal.sub,
+                            fontSize = 11.sp
+                        )
+                    }
                     OutlinedButton(
-                        onClick = onOpenAvatarPicker,
+                        onClick = { requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.APPEARANCE_AVATAR, onOpenAvatarPicker) },
                         border = BorderStroke(1.dp, pal.primary),
                         shape = controlShape,
                         modifier = Modifier.fillMaxWidth().testTag("change_profile_icon_button")
@@ -421,7 +506,7 @@ fun SettingsDialog(
                         selected = storageMode == StorageMode.EXTERNAL,
                         pal = pal,
                         modifier = Modifier.weight(1f)
-                    ) { onSelectStorageMode(StorageMode.EXTERNAL) }
+                    ) { requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.STORAGE_EXTERNAL_SAF) { onSelectStorageMode(StorageMode.EXTERNAL) } }
                 }
                 if (storageMode == StorageMode.EXTERNAL) {
                     Row(
@@ -611,7 +696,9 @@ fun SettingsDialog(
                                     .clip(controlShape)
                                     .background(if (picked) pal.primary else pal.bg)
                                     .border(1.dp, if (picked) pal.primary else pal.border, controlShape)
-                                    .clickable(enabled = !followSystem) { onSelectLanguage(lang) }
+                                    .clickable(enabled = !followSystem) {
+                                        requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.APPEARANCE_LANGUAGE) { onSelectLanguage(lang) }
+                                    }
                                     .padding(vertical = 10.dp)
                                     .testTag("lang_option_${lang.code}"),
                                 contentAlignment = Alignment.Center
@@ -640,7 +727,13 @@ fun SettingsDialog(
                             fontSize = 11.sp
                         )
                     }
-                    Switch(checked = dark, enabled = !followSystem, onCheckedChange = onToggleDark)
+                    Switch(
+                        checked = dark,
+                        enabled = !followSystem,
+                        onCheckedChange = { want ->
+                            requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.APPEARANCE_THEME) { onToggleDark(want) }
+                        }
+                    )
                 }
 
                 Row(
@@ -670,7 +763,9 @@ fun SettingsDialog(
                                         .clip(controlShape)
                                         .background(if (picked) p.primary.copy(alpha = 0.14f) else pal.bg)
                                         .border(1.dp, if (picked) p.primary else pal.border, controlShape)
-                                        .clickable { onSelectPalette(p) }
+                                        .clickable {
+                                            requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.APPEARANCE_THEME) { onSelectPalette(p) }
+                                        }
                                         .padding(horizontal = 8.dp, vertical = 9.dp)
                                         .testTag("theme_option_${p.id}"),
                                     verticalAlignment = Alignment.CenterVertically
@@ -701,11 +796,136 @@ fun SettingsDialog(
                     }
                 }
 
+                // --- Developer Console (Strictly Dev Account Only) ---
+                if (policy.isDevAccount) {
+                    HorizontalDivider(color = pal.border)
+                    Button(
+                        onClick = {
+                            onClose()
+                            onOpenDevConsole()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = pal.primary, contentColor = Color.White),
+                        shape = controlShape,
+                        modifier = Modifier.fillMaxWidth().testTag("open_dev_console_button")
+                    ) {
+                        Icon(Icons.Default.AdminPanelSettings, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (isAr) "لوحة تحكم المطور" else "Developer Console",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+
+                // --- Device Install ID & Version Info ---
+                if (policy.deviceId.isNotBlank()) {
+                    HorizontalDivider(color = pal.border)
+                    Text(
+                        if (isAr) "معرّف الجهاز والإصدار" else "Device & Version Info",
+                        color = pal.primary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(controlShape)
+                            .background(pal.bg)
+                            .border(1.dp, pal.border, controlShape)
+                            .padding(start = 10.dp, end = 2.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                policy.deviceId,
+                                color = pal.ink,
+                                fontSize = 12.sp,
+                                fontFamily = com.legendAhmed.logiclab.ui.theme.TechMonoFont,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "V${policy.installedVersionName} (${policy.installedVersionCode})",
+                                color = pal.sub,
+                                fontSize = 11.sp,
+                                fontFamily = com.legendAhmed.logiclab.ui.theme.TechMonoFont
+                            )
+                            Text(
+                                if (isAr) "الإصدارات السابقة: V3.7 · V3.5.2 · V3.5 · V2.4"
+                                else "Previous: V3.7 · V3.5.2 · V3.5 · V2.4",
+                                color = pal.sub.copy(alpha = 0.85f),
+                                fontSize = 10.sp
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                clipboard.setText(androidx.compose.ui.text.AnnotatedString(policy.deviceId))
+                                Toast.makeText(
+                                    ctx,
+                                    if (isAr) "تم نسخ معرّف الجهاز" else "Copied device ID",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.testTag("settings_copy_device_id")
+                        ) {
+                            Icon(
+                                Icons.Default.ContentCopy,
+                                contentDescription = if (isAr) "نسخ معرّف الجهاز" else "Copy device ID",
+                                tint = pal.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onCheckForUpdates()
+                            showUpdateStatusDialog = true
+                        },
+                        border = BorderStroke(1.dp, pal.primary.copy(alpha = 0.7f)),
+                        shape = controlShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_check_updates_button")
+                    ) {
+                        Icon(
+                            Icons.Default.SystemUpdate,
+                            contentDescription = null,
+                            tint = pal.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (isAr) "التحقق من التحديثات" else "Check for Updates",
+                            color = pal.primary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onClose()
+                            onGoogleSignOut()
+                        },
+                        border = BorderStroke(1.dp, pal.border),
+                        shape = controlShape,
+                        modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_google_sign_out_button")
+                    ) {
+                        Text(
+                            if (isAr) "تسجيل الخروج من حساب Google" else "Sign Out of Google",
+                            color = pal.ink,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp
+                        )
+                    }
+                }
+
                 // --- Organization Owner Panel ---
                 if (isLoggedIn && userRole == UserRole.ORGANIZATION) {
                     HorizontalDivider(color = pal.border)
                     Button(
-                        onClick = onOpenOrganizationPanel,
+                        onClick = { requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.ACCOUNTS_ORG_PANEL, onOpenOrganizationPanel) },
                         colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
                         shape = controlShape,
                         modifier = Modifier.fillMaxWidth().testTag("open_org_panel_button")
@@ -757,7 +977,7 @@ fun SettingsDialog(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedButton(
-                            onClick = onSwitchUser,
+                            onClick = { requireFlag(com.legendAhmed.logiclab.core.model.AppFeatureFlag.ACCOUNTS_LOCAL_SWITCH, onSwitchUser) },
                             border = BorderStroke(1.dp, pal.primary),
                             shape = controlShape,
                             modifier = Modifier.weight(1f).testTag("settings_switch_user_button")
@@ -839,6 +1059,154 @@ fun SettingsDialog(
                     Text(s.cancel, color = pal.sub)
                 }
             }
+        )
+    }
+
+    if (showUpdateStatusDialog) {
+        val safeUrl = policy.safeUpdateUrl
+        val hasUpdate = policy.hasUpdateAvailable
+        val isRequired = policy.isForceUpdateRequired
+        val latestLabel = policy.resolvedUpdateVersionLabel
+        val statusAccent = when {
+            isRequired -> Danger
+            hasUpdate -> com.legendAhmed.logiclab.ui.theme.LampOn
+            else -> pal.primary
+        }
+
+        AlertDialog(
+            onDismissRequest = { showUpdateStatusDialog = false },
+            containerColor = pal.card,
+            shape = RoundedCornerShape(8.dp),
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.SystemUpdate,
+                        contentDescription = null,
+                        tint = statusAccent,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = when {
+                            isRequired -> if (isAr) "تحديث إلزامي متاح" else "Required Update Available"
+                            hasUpdate -> if (isAr) "يتوفر إصدار جديد" else "Update Available"
+                            else -> if (isAr) "حالة التحديثات" else "Update Status"
+                        },
+                        color = pal.ink,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (isAr) {
+                            "الإصدار المثبّت: V${policy.installedVersionName} (${policy.installedVersionCode})"
+                        } else {
+                            "Installed: V${policy.installedVersionName} (${policy.installedVersionCode})"
+                        },
+                        color = pal.ink,
+                        fontSize = 12.5.sp,
+                        fontFamily = com.legendAhmed.logiclab.ui.theme.TechMonoFont,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (hasUpdate) {
+                        if (latestLabel.isNotBlank()) {
+                            Text(
+                                text = if (isAr) "أحدث إصدار: $latestLabel" else "Latest available: $latestLabel",
+                                color = statusAccent,
+                                fontSize = 12.5.sp,
+                                fontFamily = com.legendAhmed.logiclab.ui.theme.TechMonoFont,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (policy.updateMessage.isNotBlank()) {
+                            Text(
+                                text = policy.updateMessage,
+                                color = pal.sub,
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = if (isAr) {
+                                "أنت تستخدم أحدث إصدار من LogicLab!"
+                            } else {
+                                "You're up to date!"
+                            },
+                            color = pal.ink,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                    if (!policy.syncedFromCloud) {
+                        Text(
+                            text = if (isAr) {
+                                "سجّل الدخول بحساب Google للتحقق من أحدث الإصدارات مباشرة من الخادم."
+                            } else {
+                                "Sign in with Google to check live updates from the server."
+                            },
+                            color = pal.sub,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                if (safeUrl != null) {
+                    Button(
+                        onClick = {
+                            runCatching {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(safeUrl))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                ctx.startActivity(intent)
+                            }.onFailure {
+                                Toast.makeText(
+                                    ctx,
+                                    if (isAr) "تعذّر فتح المتصفح لرابط التحديث" else "Could not open browser for update link",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = statusAccent,
+                            contentColor = if (isRequired || !hasUpdate) Color.White else Color(0xFF1A1400)
+                        ),
+                        shape = controlShape,
+                        modifier = Modifier.height(48.dp).testTag("update_status_download_button")
+                    ) {
+                        Icon(Icons.Default.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = when {
+                                hasUpdate -> if (isAr) "تنزيل التحديث" else "Download Update"
+                                else -> if (isAr) "عرض الإصدارات" else "View Releases"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    TextButton(
+                        onClick = { showUpdateStatusDialog = false },
+                        modifier = Modifier.height(48.dp).testTag("update_status_close_button")
+                    ) {
+                        Text(if (isAr) "إغلاق" else "Close", color = pal.primary, fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            dismissButton = if (safeUrl != null) {
+                {
+                    TextButton(
+                        onClick = { showUpdateStatusDialog = false },
+                        modifier = Modifier.height(48.dp).testTag("update_status_close_button")
+                    ) {
+                        Text(if (isAr) "إغلاق" else "Close", color = pal.sub)
+                    }
+                }
+            } else null
         )
     }
 }

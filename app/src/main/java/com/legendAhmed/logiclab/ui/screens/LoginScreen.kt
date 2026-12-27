@@ -2,11 +2,11 @@
 
 package com.legendAhmed.logiclab.ui.screens
 
-import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,9 +62,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role as SemanticsRole
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -74,10 +78,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
+import com.google.firebase.auth.FirebaseUser
 import com.legendAhmed.logiclab.R
 import com.legendAhmed.logiclab.core.localization.AppLanguage
 import com.legendAhmed.logiclab.core.localization.LocalAppStrings
+import com.legendAhmed.logiclab.core.model.GUEST_MAX_PROJECTS
 import com.legendAhmed.logiclab.core.model.LoginResult
 import com.legendAhmed.logiclab.core.model.OrgCreationSummary
 import com.legendAhmed.logiclab.core.model.StorageMode
@@ -86,8 +91,8 @@ import com.legendAhmed.logiclab.core.model.UserRole
 import com.legendAhmed.logiclab.core.model.formatOrgKeyInput
 import com.legendAhmed.logiclab.core.model.generateEnrollKey
 import com.legendAhmed.logiclab.core.model.generateOrgKey
-import com.legendAhmed.logiclab.core.model.generateOtpCode
 import com.legendAhmed.logiclab.core.model.isValidEmail
+import com.legendAhmed.logiclab.data.GoogleSignInButton
 import com.legendAhmed.logiclab.data.Store
 import com.legendAhmed.logiclab.ui.dialogs.CreditsDialog
 import com.legendAhmed.logiclab.ui.dialogs.SettingsDialog
@@ -129,13 +134,20 @@ fun LoginScreen(
     onBackToSplash: () -> Unit,
     onContinueAsGuest: () -> Unit,
     onAuthenticated: () -> Unit,
+    onGoogleAuthSuccess: (FirebaseUser) -> Unit = {},
+    onMigrationRequired: (String) -> Unit = {},
+    onOpenDevConsole: () -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onGoogleSignOut: () -> Unit = {},
     loginViewModel: LoginViewModel = viewModel()
 ) {
     val s = LocalAppStrings.current
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val remotePolicy = com.legendAhmed.logiclab.core.model.LocalEffectivePolicy.current
     val vmState by loginViewModel.uiState.collectAsStateWithLifecycle()
 
+    val authMethod = vmState.authMethod
     val isRegister = vmState.isRegister
     val identifier = vmState.identifier
     val email = vmState.email
@@ -145,9 +157,9 @@ fun LoginScreen(
     val loginOrgKey = vmState.loginOrgKey
     val enrollToOrg = vmState.enrollToOrg
     val enrollKey = vmState.enrollKey
-    val sentOtp = vmState.sentOtp
-    val otpInput = vmState.otpInput
     val emailVerified = vmState.emailVerified
+    val verifiedFirebaseUid = vmState.verifiedFirebaseUid
+    val verifiedFirebaseEmail = vmState.verifiedFirebaseEmail
     val orgName = vmState.orgName
     val orgDepartment = vmState.orgDepartment
     val orgContact = vmState.orgContact
@@ -200,7 +212,13 @@ fun LoginScreen(
                             .clip(fieldShape)
                             .background(pal.bg)
                             .border(1.dp, pal.border, fieldShape)
-                            .clickable(onClick = onQuickToggleLanguage)
+                            .clickable {
+                                if (remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.APPEARANCE_LANGUAGE)) {
+                                    onQuickToggleLanguage()
+                                } else {
+                                    Toast.makeText(ctx, com.legendAhmed.logiclab.core.model.featureDisabledToast(com.legendAhmed.logiclab.core.model.AppFeatureFlag.APPEARANCE_LANGUAGE, s.isArabic), Toast.LENGTH_SHORT).show()
+                                }
+                            }
                             .padding(horizontal = 10.dp)
                             .testTag("login_lang_toggle_button"),
                         contentAlignment = Alignment.Center
@@ -219,7 +237,13 @@ fun LoginScreen(
                             .clip(fieldShape)
                             .background(pal.bg)
                             .border(1.dp, pal.border, fieldShape)
-                            .clickable(onClick = onTheme),
+                            .clickable {
+                                if (remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.APPEARANCE_THEME)) {
+                                    onTheme()
+                                } else {
+                                    Toast.makeText(ctx, com.legendAhmed.logiclab.core.model.featureDisabledToast(com.legendAhmed.logiclab.core.model.AppFeatureFlag.APPEARANCE_THEME, s.isArabic), Toast.LENGTH_SHORT).show()
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
@@ -253,31 +277,135 @@ fun LoginScreen(
                 Modifier
                     .size(52.dp)
                     .clip(fieldShape)
-                    .background(pal.bg)
+                    .background(colorResource(R.color.ic_launcher_background))
                     .border(1.dp, pal.border, fieldShape),
                 contentAlignment = Alignment.Center
             ) {
-                AndroidView(
-                    factory = { context ->
-                        ImageView(context).apply {
-                            setImageResource(R.mipmap.ic_launcher)
-                            scaleType = ImageView.ScaleType.CENTER_CROP
-                        }
-                    },
+                Image(
+                    painter = painterResource(R.mipmap.ic_launcher_foreground),
+                    contentDescription = s.appName,
+                    contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(46.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .fillMaxSize()
+                        .graphicsLayer(scaleX = 1.25f, scaleY = 1.25f)
                 )
             }
             Spacer(Modifier.height(10.dp))
             Text(s.appName, color = pal.ink, fontSize = 22.sp, fontWeight = FontWeight.Bold)
             Text(
-                if (isRegister) s.createWorkspaceAccount else s.signInWithUserOrEmail,
+                when {
+                    authMethod == "google" -> if (s.isArabic) "سجّل الدخول أو اربط حسابك بحساب Google موثّق" else "Sign in or link your workspace with Google"
+                    isRegister -> s.createWorkspaceAccount
+                    else -> s.signInWithUserOrEmail
+                },
                 color = pal.sub,
                 fontSize = 13.sp
             )
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(14.dp))
+
+            // Two-way Auth Choice Switcher: Google Account vs In-App Account
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(fieldShape)
+                    .background(pal.bg)
+                    .border(1.dp, pal.border, fieldShape)
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val googleSelected = authMethod == "google"
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (googleSelected) pal.primary else Color.Transparent)
+                        .clickable { loginViewModel.setAuthMethod("google") }
+                        .testTag("auth_method_google_tab"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (s.isArabic) "حساب Google" else "Google Account",
+                        color = if (googleSelected) Color.White else pal.ink,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (!googleSelected) pal.primary else Color.Transparent)
+                        .clickable { loginViewModel.setAuthMethod("account") }
+                        .testTag("auth_method_account_tab"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        if (s.isArabic) "حساب داخل التطبيق" else "In-App Account",
+                        color = if (!googleSelected) Color.White else pal.ink,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+
+            if (authMethod == "google") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(fieldShape)
+                        .background(pal.bg)
+                        .border(1.dp, pal.border, fieldShape)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        if (s.isArabic) {
+                            "استخدم حساب Google الموثّق عبر Firebase للدخول الفوري. إذا كان لديك حساب محلي سابق بنفس البريد الإلكتروني فسيتم ترحيله تلقائياً مع جميع مشاريعك."
+                        } else {
+                            "Use your Firebase-verified Google account for instant access. If you have an older local account with the same email, it will be migrated automatically with all your projects intact."
+                        },
+                        color = pal.sub,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp
+                    )
+                    GoogleSignInButton(
+                        label = if (s.isArabic) "المتابعة باستخدام Google" else "Continue with Google",
+                        pal = pal,
+                        onAuthSuccess = { fbUser ->
+                            loginViewModel.setError(null)
+                            onGoogleAuthSuccess(fbUser)
+                        },
+                        onAuthError = { msg -> loginViewModel.setError(msg) }
+                    )
+                    if (error != null) {
+                        Text(error, color = Danger, fontSize = 12.sp, modifier = Modifier.fillMaxWidth())
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            s.agreePrefix,
+                            color = pal.sub,
+                            fontSize = 11.5.sp
+                        )
+                        Text(
+                            s.termsAndConditions,
+                            color = pal.primary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            textDecoration = TextDecoration.Underline,
+                            modifier = Modifier.clickable { loginViewModel.setShowTerms(true) }
+                        )
+                    }
+                }
+            } else {
 
             // Role Radio Buttons: User vs Organization (shown in BOTH Login and Register)
             Text(
@@ -356,95 +484,89 @@ fun LoginScreen(
                 modifier = Modifier.fillMaxWidth().testTag("username_input")
             )
 
-            // Email + OTP Verification (Register mode)
+            // Firebase Email Verification (Register mode — replaces fake local OTP)
             if (isRegister) {
                 Spacer(Modifier.height(12.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(fieldShape)
+                        .background(if (emailVerified) OnlineGreen.copy(alpha = 0.08f) else pal.bg)
+                        .border(1.dp, if (emailVerified) OnlineGreen else pal.border, fieldShape)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = email,
-                        onValueChange = { loginViewModel.setEmail(it) },
-                        label = { Text(s.emailAddress) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-                        leadingIcon = { Icon(Icons.Default.Email, contentDescription = null, tint = pal.primary) },
-                        trailingIcon = {
-                            if (emailVerified) {
-                                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = OnlineGreen)
-                            }
-                        },
-                        shape = fieldShape,
-                        modifier = Modifier.weight(1f).testTag("register_email_input")
-                    )
-                    Button(
-                        onClick = {
-                            if (!isValidEmail(email)) {
-                                loginViewModel.setError(s.enterValidEmailFirst)
-                            } else {
-                                val code = generateOtpCode()
-                                loginViewModel.setSentOtp(code)
-                                Toast.makeText(ctx, s.otpSentToast(email.trim(), code), Toast.LENGTH_LONG).show()
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
-                        shape = fieldShape,
-                        modifier = Modifier.height(52.dp).testTag("send_otp_button")
-                    ) {
-                        Text(if (sentOtp == null) s.sendOtp else s.resendOtp, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                AnimatedVisibility(visible = sentOtp != null && !emailVerified) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .clip(fieldShape)
-                            .background(pal.primary.copy(alpha = 0.1f))
-                            .border(1.dp, pal.primary, fieldShape)
-                            .padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            s.testOtpBanner(email.trim(), sentOtp ?: ""),
-                            color = pal.primary,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = if (s.isArabic) null else TechMonoFont,
-                            fontSize = 13.sp,
-                            modifier = Modifier.testTag("otp_banner_text")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (emailVerified) Icons.Default.CheckCircle else Icons.Default.Email,
+                            contentDescription = null,
+                            tint = if (emailVerified) OnlineGreen else pal.primary,
+                            modifier = Modifier.size(18.dp)
                         )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = if (emailVerified) {
+                                if (s.isArabic) "تم توثيق البريد عبر Firebase" else "Email verified via Firebase"
+                            } else {
+                                if (s.isArabic) "توثيق البريد الإلكتروني عبر Firebase (Google)" else "Verify Email with Firebase (Google)"
+                            },
+                            color = if (emailVerified) OnlineGreen else pal.ink,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (emailVerified && !verifiedFirebaseEmail.isNullOrBlank()) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            OutlinedTextField(
-                                value = otpInput,
-                                onValueChange = { loginViewModel.setOtpInput(it) },
-                                label = { Text(s.enterSixDigitOtp) },
-                                singleLine = true,
-                                shape = fieldShape,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.weight(1f).testTag("otp_code_input")
+                            Text(
+                                verifiedFirebaseEmail,
+                                color = pal.ink,
+                                fontSize = 12.5.sp,
+                                fontFamily = TechMonoFont,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f).testTag("verified_firebase_email_text")
                             )
-                            Button(
-                                onClick = {
-                                    if (otpInput == sentOtp) {
-                                        loginViewModel.setEmailVerified(true)
-                                        Toast.makeText(ctx, s.emailVerifiedToast, Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        loginViewModel.setError(s.incorrectOtp)
-                                    }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = pal.primary),
-                                shape = fieldShape,
-                                modifier = Modifier.height(50.dp).testTag("verify_otp_button")
+                            TextButton(
+                                onClick = { loginViewModel.clearFirebaseVerification() },
+                                modifier = Modifier.testTag("change_verified_email_button")
                             ) {
-                                Text(s.verify, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                Text(if (s.isArabic) "تغيير" else "Change", color = pal.primary, fontSize = 12.sp)
                             }
                         }
+                    } else {
+                        Text(
+                            text = if (s.isArabic) {
+                                "تم استبدال رمز التحقق المحلي بتوثيق Firebase الحقيقي لحماية حسابك."
+                            } else {
+                                "Local OTP codes have been replaced with real Firebase verification to secure your account."
+                            },
+                            color = pal.sub,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp
+                        )
+                        GoogleSignInButton(
+                            label = if (s.isArabic) "توثيق البريد عبر Google" else "Verify with Google (Firebase)",
+                            pal = pal,
+                            onAuthSuccess = { fbUser ->
+                                val fbEmail = fbUser.email.orEmpty()
+                                if (fbUser.isEmailVerified && fbEmail.isNotBlank()) {
+                                    loginViewModel.setFirebaseVerified(fbUser.uid, fbEmail)
+                                    Toast.makeText(
+                                        ctx,
+                                        if (s.isArabic) "تم توثيق $fbEmail عبر Firebase" else "Verified $fbEmail with Firebase",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    loginViewModel.setError(
+                                        if (s.isArabic) "البريد غير موثّق لدى Firebase." else "Selected account does not have a verified email."
+                                    )
+                                }
+                            },
+                            onAuthError = { msg -> loginViewModel.setError(msg) }
+                        )
                     }
                 }
             }
@@ -745,18 +867,23 @@ fun LoginScreen(
                         return@Button
                     }
                     if (isRegister) {
-                        if (!emailVerified) {
-                            loginViewModel.setError(s.verifyOtpFirstError)
+                        if (!emailVerified || verifiedFirebaseUid.isNullOrBlank() || verifiedFirebaseEmail.isNullOrBlank()) {
+                            loginViewModel.setError(
+                                if (s.isArabic) "يرجى توثيق بريدك الإلكتروني عبر Firebase أولاً." else "Please verify your email with Firebase first."
+                            )
                             return@Button
                         }
                         if (selectedRole == UserRole.USER) {
                             val (ok, err) = store.registerUser(
                                 username = identifier,
-                                email = email,
+                                email = verifiedFirebaseEmail,
                                 password = password,
                                 enrollToOrg = enrollToOrg,
                                 enrollKey = enrollKey,
-                                ar = s.isArabic
+                                ar = s.isArabic,
+                                firebaseUid = verifiedFirebaseUid,
+                                emailVerified = true,
+                                authProvider = "firebase_linked"
                             )
                             if (ok) {
                                 store.login(identifier, password, UserRole.USER, ar = s.isArabic)
@@ -773,7 +900,7 @@ fun LoginScreen(
                             val finalRoles = loginViewModel.syncMemberRolesCount(count)
                             val (createdMembers, err) = store.registerOrganization(
                                 ownerUsername = identifier,
-                                ownerEmail = email,
+                                ownerEmail = verifiedFirebaseEmail,
                                 ownerPassword = password,
                                 orgName = orgName,
                                 orgDepartment = orgDepartment,
@@ -781,7 +908,10 @@ fun LoginScreen(
                                 memberRoles = finalRoles,
                                 orgKey = generatedOrgKey,
                                 enrollKey = generatedEnrollKey,
-                                ar = s.isArabic
+                                ar = s.isArabic,
+                                firebaseUid = verifiedFirebaseUid,
+                                emailVerified = true,
+                                authProvider = "firebase_linked"
                             )
                             if (createdMembers != null) {
                                 store.login(
@@ -805,6 +935,7 @@ fun LoginScreen(
                     } else {
                         when (val res = store.login(identifier, password, selectedRole, orgKey = loginOrgKey, ar = s.isArabic)) {
                             is LoginResult.Success -> onAuthenticated()
+                            is LoginResult.MigrationRequired -> onMigrationRequired(res.account.username)
                             is LoginResult.Error -> loginViewModel.setError(res.message)
                         }
                     }
@@ -826,23 +957,6 @@ fun LoginScreen(
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
-
-            OutlinedButton(
-                onClick = onContinueAsGuest,
-                border = BorderStroke(1.dp, pal.border),
-                shape = fieldShape,
-                colors = ButtonDefaults.outlinedButtonColors(containerColor = pal.bg),
-                modifier = Modifier.fillMaxWidth().height(46.dp).testTag("continue_guest_button")
-            ) {
-                Text(
-                    s.continueAsGuest,
-                    color = pal.ink,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp
-                )
-            }
-
             Spacer(Modifier.height(6.dp))
 
             TextButton(onClick = { loginViewModel.toggleRegisterMode() }) {
@@ -852,6 +966,42 @@ fun LoginScreen(
                     fontSize = 13.sp
                 )
             }
+            } // end else (In-App Account mode)
+
+            Spacer(Modifier.height(10.dp))
+
+            OutlinedButton(
+                onClick = {
+                    if (remotePolicy.isEnabled(com.legendAhmed.logiclab.core.model.AppFeatureFlag.ACCOUNTS_GUEST)) {
+                        onContinueAsGuest()
+                    } else {
+                        Toast.makeText(ctx, com.legendAhmed.logiclab.core.model.featureDisabledToast(com.legendAhmed.logiclab.core.model.AppFeatureFlag.ACCOUNTS_GUEST, s.isArabic), Toast.LENGTH_SHORT).show()
+                    }
+                },
+                border = BorderStroke(1.dp, pal.border),
+                shape = fieldShape,
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = pal.bg),
+                modifier = Modifier.fillMaxWidth().height(48.dp).testTag("continue_guest_button")
+            ) {
+                Text(
+                    s.continueAsGuest,
+                    color = pal.ink,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (s.isArabic) {
+                    "وضع الضيف محدود: حتى $GUEST_MAX_PROJECTS مشاريع • الوضع العادي فقط • بدون فرق أو مشاركة"
+                } else {
+                    "Guest limits: up to $GUEST_MAX_PROJECTS projects · Normal mode only · No Teams or Export"
+                },
+                color = pal.sub,
+                fontSize = 11.sp
+            )
+
+            Spacer(Modifier.height(6.dp))
 
             Text(
                 text = s.developerCredits,
@@ -989,6 +1139,9 @@ fun LoginScreen(
             onOpenTerms = { loginViewModel.setShowTerms(true) },
             onOpenCredits = { loginViewModel.setShowCredits(true) },
             onLogout = { loginViewModel.setShowSettings(false) },
+            onOpenDevConsole = onOpenDevConsole,
+            onCheckForUpdates = onCheckForUpdates,
+            onGoogleSignOut = onGoogleSignOut,
             onClose = { loginViewModel.setShowSettings(false) }
         )
     }

@@ -129,8 +129,23 @@ data class UserAccount(
     val avatarIcon: String = "",
     val avatarPhotoPath: String? = null,
     val permissions: UserPermissions = UserPermissions(),
-    val isOrgProvisioned: Boolean = false
-)
+    val isOrgProvisioned: Boolean = false,
+    val firebaseUid: String? = null,
+    val emailVerified: Boolean = false,
+    val authProvider: String = "legacy_local",
+    val nickname: String = ""
+) {
+    /** True for any pre-Firebase local account that must be migrated to a verified Firebase account. */
+    fun isLegacyUnverified(): Boolean = firebaseUid.isNullOrBlank() || !emailVerified
+
+    /** Custom nickname if set, otherwise Google account display name, otherwise username. */
+    fun displayName(googleDisplayName: String? = null): String =
+        nickname.trim()
+            .ifBlank { googleDisplayName?.trim().orEmpty() }
+            .ifBlank { username }
+}
+
+const val GUEST_MAX_PROJECTS = 2
 
 @Immutable
 data class ProvisionedMemberInfo(
@@ -148,6 +163,7 @@ data class OrgCreationSummary(
 
 sealed class LoginResult {
     data object Success : LoginResult()
+    data class MigrationRequired(val account: UserAccount) : LoginResult()
     data class Error(val message: String) : LoginResult()
 }
 

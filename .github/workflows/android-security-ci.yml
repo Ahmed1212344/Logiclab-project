@@ -17,12 +17,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify no production keystores or secret files are committed
+      - name: Verify no keystores, Firebase backend files, or secrets are committed
         run: |
           set -euo pipefail
-          FORBIDDEN=$(git ls-files | grep -E '(\.jks$|\.p12$|\.pem$|\.pk8$|^\.env$|^\.env\.|key\.properties$|secrets\.properties$|google-services\.json$)' | grep -v '^\.env\.example$' || true)
+          FORBIDDEN=$(git ls-files | grep -E '(\.jks$|\.p12$|\.pem$|\.pk8$|debug\.keystore(\.base64)?$|^\.env$|^\.env\.|key\.properties$|secrets\.properties$|google-services\.json$|firebase-applet-config\.json$|firestore\.rules$|firebase-blueprint\.json$|firestore\.test\.js$|firebase\.json$|PRIVATE_FIREBASE_SETUP\.md$)' | grep -v '^\.env\.example$' || true)
           if [ -n "$FORBIDDEN" ]; then
-            echo "ERROR: Sensitive files committed to repository:"
+            echo "ERROR: Sensitive or private Firebase files committed to repository:"
             echo "$FORBIDDEN"
             exit 1
           fi
@@ -38,18 +38,46 @@ jobs:
   build-and-unit-tests:
     name: Compile & Run Unit Tests
     runs-on: ubuntu-latest
+    env:
+      GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+      DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Check owner-only secrets availability
+        id: secrets_check
+        run: |
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ] && [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Owner-only secrets (GOOGLE_SERVICES_JSON, DEBUG_KEYSTORE_BASE64) are not set (expected on public forks). Skipping private Gradle build."
+          fi
+
+      - name: Hydrate private config & signing keystore (owner repo only)
+        if: steps.secrets_check.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
+
       - name: Set up JDK 17
+        if: steps.secrets_check.outputs.configured == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Setup Gradle
+        if: steps.secrets_check.outputs.configured == 'true'
         uses: gradle/actions/setup-gradle@v4
 
       - name: Compile Kotlin & Run Unit Tests
+        if: steps.secrets_check.outputs.configured == 'true'
         run: ./gradlew :app:compileDebugKotlin :app:testDebugUnitTest --no-daemon
+
+      - name: Clean up hydrated secrets
+        if: always()
+        run: |
+          rm -f app/google-services.json debug.keystore

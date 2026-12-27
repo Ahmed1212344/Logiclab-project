@@ -20,30 +20,58 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import com.legendAhmed.logiclab.core.localization.AppLanguage
 import com.legendAhmed.logiclab.core.localization.LocalAppLanguage
 import com.legendAhmed.logiclab.core.localization.LocalAppStrings
 import com.legendAhmed.logiclab.core.localization.stringsFor
+import com.legendAhmed.logiclab.core.model.AccessRule
+import com.legendAhmed.logiclab.core.model.AppPolicy
+import com.legendAhmed.logiclab.core.model.LocalEffectivePolicy
+import com.legendAhmed.logiclab.core.model.PolicyEvaluator
+import com.legendAhmed.logiclab.core.model.UserRole
+import com.legendAhmed.logiclab.data.RemoteControlRepository
+import com.legendAhmed.logiclab.data.attemptAutoSignIn
+import com.legendAhmed.logiclab.data.signOutGoogle
 import com.legendAhmed.logiclab.ui.dialogs.FileSecurityPermissionDialog
+import com.legendAhmed.logiclab.ui.screens.AccessRestrictedScreen
+import com.legendAhmed.logiclab.ui.screens.DevConsoleScreen
 import com.legendAhmed.logiclab.ui.screens.EditorScreen
 import com.legendAhmed.logiclab.ui.screens.HomeScreen
+import com.legendAhmed.logiclab.ui.screens.LegacyMigrationScreen
 import com.legendAhmed.logiclab.ui.screens.LoginScreen
 import com.legendAhmed.logiclab.ui.screens.SplashScreen
 import com.legendAhmed.logiclab.ui.theme.LogicLabTheme
 import com.legendAhmed.logiclab.ui.theme.Pal
 import com.legendAhmed.logiclab.ui.viewmodel.AppEvent
 import com.legendAhmed.logiclab.ui.viewmodel.AppViewModel
+import com.legendAhmed.logiclab.ui.viewmodel.RemoteControlViewModel
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val appViewModel: AppViewModel by viewModels()
@@ -97,6 +125,7 @@ private fun resolveUriDisplayName(ctx: android.content.Context, uri: Uri, fallba
 fun App(appViewModel: AppViewModel) {
     val ctx = LocalContext.current
     val config = LocalConfiguration.current
+    val authScope = rememberCoroutineScope()
     val sysDark = isSystemInDarkTheme()
     val systemIsArabic = config.locales[0]?.language?.equals("ar", ignoreCase = true) == true
     val sysFontWeightAdj = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) config.fontWeightAdjustment else 0
@@ -104,6 +133,50 @@ fun App(appViewModel: AppViewModel) {
     val state by appViewModel.uiState.collectAsStateWithLifecycle()
     val recoveredCopiedJson by appViewModel.recoveredCopiedGroupJson.collectAsStateWithLifecycle()
     val store = appViewModel.store
+
+    val firebaseAuth = remember { Firebase.auth }
+    var firebaseUser by remember { mutableStateOf<FirebaseUser?>(firebaseAuth.currentUser) }
+    var showDevConsole by rememberSaveable { mutableStateOf(false) }
+    var migrationError by remember { mutableStateOf<String?>(null) }
+
+    DisposableEffect(firebaseAuth) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            val user = auth.currentUser
+            if (user?.uid != firebaseUser?.uid) {
+                showDevConsole = false
+            }
+            firebaseUser = user
+        }
+        firebaseAuth.addAuthStateListener(listener)
+        onDispose { firebaseAuth.removeAuthStateListener(listener) }
+    }
+
+    LaunchedEffect(state.storeReady) {
+        if (state.storeReady && firebaseAuth.currentUser == null) {
+            withFrameNanos { }
+            val credentialManager = CredentialManager.create(ctx)
+            attemptAutoSignIn(
+                context = ctx,
+                credentialManager = credentialManager,
+                onAuthSuccess = { user ->
+                    firebaseUser = user
+                },
+                onUnauthenticated = { },
+                scope = authScope
+            )
+        }
+    }
+
+    val onGoogleSignOut: () -> Unit = {
+        showDevConsole = false
+        signOutGoogle(
+            context = ctx,
+            scope = authScope,
+            onSignOutComplete = {
+                firebaseUser = null
+            }
+        )
+    }
 
     val effectiveDark = if (state.followSystem) {
         sysDark
@@ -247,158 +320,388 @@ fun App(appViewModel: AppViewModel) {
             LocalAppLanguage provides effectiveLanguage,
             LocalAppStrings provides appStrings
         ) {
-            Box(Modifier.fillMaxSize().background(pal.bg)) {
-                if (!state.storeReady) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = pal.primary)
+            val appCtx = ctx.applicationContext
+            val activeFirebaseUser = firebaseUser
+            val currentLocalAcct = remember(state.activeUser, state.permTick, state.storeReady) {
+                if (state.storeReady) store.currentUserAccount() else null
+            }
+            val legacyAccountToMigrate = remember(state.pendingMigrationUsername, currentLocalAcct, state.isGuest, state.storeReady) {
+                if (!state.storeReady || state.isGuest) null
+                else {
+                    val explicit = state.pendingMigrationUsername?.let { store.userByUsername(it) }
+                    when {
+                        explicit != null && explicit.isLegacyUnverified() -> explicit
+                        currentLocalAcct != null && currentLocalAcct.isLegacyUnverified() -> currentLocalAcct
+                        else -> null
                     }
-                } else if (state.activeUser == null && !state.isGuest && state.showSplash) {
-                    SplashScreen(
-                        pal = pal,
-                        onToggleLanguage = { appViewModel.quickToggleLanguage(effectiveLanguage) },
-                        onNewCircuit = { appViewModel.onSplashContinueAsGuest(tab = 0, openChooser = true) },
-                        onOpenProject = { appViewModel.onSplashContinueAsGuest(tab = 0, openChooser = false) },
-                        onOpenIcLibrary = { appViewModel.onSplashContinueAsGuest(tab = 1, openChooser = false) },
-                        onExplore = appViewModel::onExploreFromSplash
-                    )
-                } else if (state.activeUser == null && !state.isGuest) {
-                    LoginScreen(
-                        store = store,
-                        pal = pal,
-                        selectedPalette = state.selectedPalette,
-                        storageMode = state.storageMode,
-                        externalFolderName = state.externalFolderName,
-                        showGrid = state.showGrid,
-                        followSystem = state.followSystem,
-                        selectedLanguage = state.selectedLanguage,
-                        fileSaveAuthorized = state.fileSaveAuthorized,
-                        hasExternalFolderPerm = state.hasExternalFolderPerm,
-                        notifPermissionGranted = state.notifPermGranted,
-                        cameraPermissionGranted = state.cameraPermGranted,
-                        micPermissionGranted = state.micPermGranted,
-                        onTheme = { appViewModel.toggleTheme(effectiveDark) },
-                        onToggleGrid = appViewModel::toggleGrid,
-                        onToggleFollowSystem = appViewModel::toggleFollowSystem,
-                        onSelectLanguage = appViewModel::changeLanguage,
-                        onQuickToggleLanguage = { appViewModel.quickToggleLanguage(effectiveLanguage) },
-                        onSelectPalette = appViewModel::changePalette,
-                        onSelectStorageMode = appViewModel::changeStorageMode,
-                        onPickExternalFolder = { folderPickerLauncher.launch(null) },
-                        onAuthorizeFileAccess = appViewModel::authorizeFileAccessDialog,
-                        onRevokeFileAccess = appViewModel::revokeFileAccess,
-                        onRequestNotificationPermission = requestNotificationPermission,
-                        onRequestCameraPermission = requestCameraPermission,
-                        onRequestMicrophonePermission = requestMicrophonePermission,
-                        onBackToSplash = appViewModel::onBackToSplash,
-                        onContinueAsGuest = appViewModel::onLoginContinueAsGuest,
-                        onAuthenticated = appViewModel::onAuthenticated
-                    )
-                } else if (state.screen == "home") {
-                    HomeScreen(
-                        app = appViewModel.appState,
-                        circuit = appViewModel.circuit,
-                        history = appViewModel.history,
-                        store = store,
-                        pal = pal,
-                        selectedPalette = state.selectedPalette,
-                        storageMode = state.storageMode,
-                        externalFolderName = state.externalFolderName,
-                        showGrid = state.showGrid,
-                        followSystem = state.followSystem,
-                        selectedLanguage = state.selectedLanguage,
-                        homeTab = state.homeTab,
-                        isGuest = state.isGuest,
-                        initialChooserOpen = state.openNewChooserOnHome,
-                        fileSaveAuthorized = state.fileSaveAuthorized,
-                        hasExternalFolderPerm = state.hasExternalFolderPerm,
-                        notifPermissionGranted = state.notifPermGranted,
-                        cameraPermissionGranted = state.cameraPermGranted,
-                        micPermissionGranted = state.micPermGranted,
-                        authorizedFileAction = state.authorizedFileAction,
-                        onConsumeAuthorizedFileAction = appViewModel::consumeAuthorizedFileAction,
-                        onConsumedInitialChooser = appViewModel::consumeInitialChooser,
-                        onSelectHomeTab = appViewModel::setHomeTab,
-                        onOpenProjectInEditor = appViewModel::openProjectInEditor,
-                        onEnterEditorAfterCreate = appViewModel::enterEditorAfterHomeCreation,
-                        onTheme = { appViewModel.toggleTheme(effectiveDark) },
-                        onToggleGrid = appViewModel::toggleGrid,
-                        onToggleFollowSystem = appViewModel::toggleFollowSystem,
-                        onSelectLanguage = appViewModel::changeLanguage,
-                        onQuickToggleLanguage = { appViewModel.quickToggleLanguage(effectiveLanguage) },
-                        onSelectPalette = appViewModel::changePalette,
-                        onSelectStorageMode = appViewModel::changeStorageMode,
-                        onPickExternalFolder = { folderPickerLauncher.launch(null) },
-                        onAuthorizeFileAccess = appViewModel::authorizeFileAccessDialog,
-                        onRevokeFileAccess = appViewModel::revokeFileAccess,
-                        onRequestNotificationPermission = requestNotificationPermission,
-                        onRequestCameraPermission = requestCameraPermission,
-                        onRequestMicrophonePermission = requestMicrophonePermission,
-                        onPermissionsChanged = appViewModel::refreshPermissions,
-                        onRequireFileSaveAuth = appViewModel::requestFileSaveAuth,
-                        onSwitchUser = appViewModel::switchToUserAccount,
-                        onSwitchToLogin = appViewModel::switchToLogin,
-                        onRequireLogin = appViewModel::requireLoginFromGuest,
-                        onLogout = appViewModel::logout,
-                        onDeleteAccount = appViewModel::deleteCurrentAccount
-                    )
-                } else {
-                    EditorScreen(
-                        app = appViewModel.appState,
-                        circuit = appViewModel.circuit,
-                        history = appViewModel.history,
-                        store = store,
-                        pal = pal,
-                        selectedPalette = state.selectedPalette,
-                        storageMode = state.storageMode,
-                        externalFolderName = state.externalFolderName,
-                        showGrid = state.showGrid,
-                        followSystem = state.followSystem,
-                        selectedLanguage = state.selectedLanguage,
-                        projectName = state.projectName,
-                        circuitSessionId = state.circuitSessionId,
-                        recoveredCopiedGroupJson = recoveredCopiedJson,
-                        isGuest = state.isGuest,
-                        fileSaveAuthorized = state.fileSaveAuthorized,
-                        hasExternalFolderPerm = state.hasExternalFolderPerm,
-                        notifPermissionGranted = state.notifPermGranted,
-                        cameraPermissionGranted = state.cameraPermGranted,
-                        micPermissionGranted = state.micPermGranted,
-                        authorizedFileAction = state.authorizedFileAction,
-                        onConsumeAuthorizedFileAction = appViewModel::consumeAuthorizedFileAction,
-                        onConsumedRecoveredCopiedGroup = appViewModel::clearRecoveredCopiedGroup,
-                        onProjectNameChanged = appViewModel::setProjectName,
-                        onExitEditor = appViewModel::exitEditorToHome,
-                        onPersistRecoverySnapshot = appViewModel::persistRecoverySnapshot,
-                        onTheme = { appViewModel.toggleTheme(effectiveDark) },
-                        onToggleGrid = appViewModel::toggleGrid,
-                        onToggleFollowSystem = appViewModel::toggleFollowSystem,
-                        onSelectLanguage = appViewModel::changeLanguage,
-                        onQuickToggleLanguage = { appViewModel.quickToggleLanguage(effectiveLanguage) },
-                        onSelectPalette = appViewModel::changePalette,
-                        onSelectStorageMode = appViewModel::changeStorageMode,
-                        onPickExternalFolder = { folderPickerLauncher.launch(null) },
-                        onAuthorizeFileAccess = appViewModel::authorizeFileAccessDialog,
-                        onRevokeFileAccess = appViewModel::revokeFileAccess,
-                        onRequestNotificationPermission = requestNotificationPermission,
-                        onRequestCameraPermission = requestCameraPermission,
-                        onRequestMicrophonePermission = requestMicrophonePermission,
-                        onRequireFileSaveAuth = appViewModel::requestFileSaveAuth,
-                        onSwitchUser = appViewModel::switchToUserAccount,
-                        onSwitchToLogin = appViewModel::switchToLogin,
-                        onRequireLogin = appViewModel::requireLoginFromGuest,
-                        onLogout = appViewModel::logout,
-                        onDeleteAccount = appViewModel::deleteCurrentAccount
+                }
+            }
+
+            // Helper to sync verified profile document to Firestore when signed into Firebase
+            val syncVerifiedProfile: (FirebaseUser, String, Boolean) -> Unit = { fbUser, username, migrated ->
+                val acct = store.userByUsername(username)
+                val orgName = acct?.organizationId?.let { store.organizationById(it)?.name }.orEmpty()
+                val roleStr = acct?.role?.name ?: UserRole.USER.name
+                val provider = acct?.authProvider ?: "google"
+                authScope.launch {
+                    RemoteControlRepository(appCtx).upsertVerifiedUserProfile(
+                        username = username,
+                        role = roleStr,
+                        orgName = orgName,
+                        authProvider = provider,
+                        migratedFromLocal = migrated
                     )
                 }
             }
 
-            if (state.showGlobalFileSecurity) {
-                FileSecurityPermissionDialog(
-                    pal = pal,
-                    onAuthorizeFolder = appViewModel::onStartExternalFolderAuth,
-                    onAuthorizeAppStorage = appViewModel::onAppStorageAuthorized,
-                    onDeny = appViewModel::onDenyFileSecurity
-                )
+            val workspaceContent: @Composable (
+                remoteRepository: RemoteControlRepository?,
+                onRetryPolicy: () -> Unit
+            ) -> Unit = { remoteRepository, onRetryPolicy ->
+                val effectivePolicy = LocalEffectivePolicy.current
+                Box(Modifier.fillMaxSize().background(pal.bg)) {
+                    when {
+                        state.showSplash -> {
+                            SplashScreen(
+                                pal = pal,
+                                onToggleLanguage = { appViewModel.quickToggleLanguage(effectiveLanguage) },
+                                onNewCircuit = { appViewModel.onSplashContinueAsGuest(tab = 0, openChooser = true) },
+                                onOpenProject = { appViewModel.onSplashContinueAsGuest(tab = 0, openChooser = false) },
+                                onOpenIcLibrary = { appViewModel.onSplashContinueAsGuest(tab = 1, openChooser = false) },
+                                onExplore = appViewModel::onExploreFromSplash
+                            )
+                        }
+                        legacyAccountToMigrate != null -> {
+                            val roleLabel = if (legacyAccountToMigrate.role == UserRole.ORGANIZATION) {
+                                appStrings.roleOrganization
+                            } else {
+                                appStrings.roleUser
+                            }
+                            val savedProjectsCount = remember(legacyAccountToMigrate.username) {
+                                store.names().size
+                            }
+                            LegacyMigrationScreen(
+                                username = legacyAccountToMigrate.username,
+                                existingEmail = legacyAccountToMigrate.email,
+                                roleLabel = roleLabel,
+                                projectCount = savedProjectsCount,
+                                pal = pal,
+                                errorMessage = migrationError,
+                                onAuthVerified = { fbUser ->
+                                    val fbEmail = fbUser.email.orEmpty()
+                                    if (!fbUser.isEmailVerified || fbEmail.isBlank()) {
+                                        migrationError = if (effectiveLanguage == AppLanguage.AR) {
+                                            "يرجى اختيار حساب Google ببريد إلكتروني موثّق."
+                                        } else {
+                                            "Please select a Google account with a verified email."
+                                        }
+                                    } else {
+                                        val (migrated, err) = store.migrateAccountToFirebase(
+                                            username = legacyAccountToMigrate.username,
+                                            firebaseUid = fbUser.uid,
+                                            verifiedEmail = fbEmail,
+                                            provider = "firebase_linked",
+                                            ar = effectiveLanguage == AppLanguage.AR
+                                        )
+                                        if (migrated != null) {
+                                            migrationError = null
+                                            firebaseUser = fbUser
+                                            syncVerifiedProfile(fbUser, migrated.username, true)
+                                            appViewModel.onAuthenticated()
+                                            Toast.makeText(
+                                                ctx,
+                                                if (effectiveLanguage == AppLanguage.AR) {
+                                                    "تم ترحيل '${migrated.username}' بنجاح وحفظ جميع مشاريعك."
+                                                } else {
+                                                    "Migrated '${migrated.username}' with all local projects preserved."
+                                                },
+                                                Toast.LENGTH_LONG
+                                            ).show()
+                                        } else {
+                                            migrationError = err
+                                        }
+                                    }
+                                },
+                                onAuthError = { msg -> migrationError = msg },
+                                onSignOutAccount = {
+                                    migrationError = null
+                                    appViewModel.clearPendingMigrationAndSignOut()
+                                },
+                                onContinueAsGuest = {
+                                    migrationError = null
+                                    appViewModel.onLoginContinueAsGuest()
+                                },
+                                onToggleTheme = { appViewModel.toggleTheme(effectiveDark) },
+                                onToggleLanguage = { appViewModel.quickToggleLanguage(effectiveLanguage) }
+                            )
+                        }
+                        effectivePolicy.isBlocked && !effectivePolicy.isDevAccount -> {
+                            AccessRestrictedScreen(
+                                reason = effectivePolicy.blockReason,
+                                deviceId = effectivePolicy.deviceId,
+                                versionName = effectivePolicy.installedVersionName,
+                                versionCode = effectivePolicy.installedVersionCode,
+                                updateUrl = effectivePolicy.updateUrl,
+                                pal = pal,
+                                onRetry = onRetryPolicy,
+                                onSignOut = {
+                                    onGoogleSignOut()
+                                    appViewModel.logout()
+                                }
+                            )
+                        }
+                        showDevConsole && effectivePolicy.isDevAccount && activeFirebaseUser != null && remoteRepository != null -> {
+                            DevConsoleScreen(
+                                repository = remoteRepository,
+                                currentUserId = activeFirebaseUser.uid,
+                                currentEmail = activeFirebaseUser.email.orEmpty(),
+                                isEmailVerified = activeFirebaseUser.isEmailVerified,
+                                installedVersionCode = effectivePolicy.installedVersionCode,
+                                installedVersionName = effectivePolicy.installedVersionName,
+                                currentDeviceId = effectivePolicy.deviceId,
+                                pal = pal,
+                                onBack = { showDevConsole = false }
+                            )
+                        }
+                        state.activeUser == null && !state.isGuest -> {
+                            LoginScreen(
+                                store = store,
+                                pal = pal,
+                                selectedPalette = state.selectedPalette,
+                                storageMode = state.storageMode,
+                                externalFolderName = state.externalFolderName,
+                                showGrid = state.showGrid,
+                                followSystem = state.followSystem,
+                                selectedLanguage = state.selectedLanguage,
+                                fileSaveAuthorized = state.fileSaveAuthorized,
+                                hasExternalFolderPerm = state.hasExternalFolderPerm,
+                                notifPermissionGranted = state.notifPermGranted,
+                                cameraPermissionGranted = state.cameraPermGranted,
+                                micPermissionGranted = state.micPermGranted,
+                                onTheme = { appViewModel.toggleTheme(effectiveDark) },
+                                onToggleGrid = appViewModel::toggleGrid,
+                                onToggleFollowSystem = appViewModel::toggleFollowSystem,
+                                onSelectLanguage = appViewModel::changeLanguage,
+                                onQuickToggleLanguage = { appViewModel.quickToggleLanguage(effectiveLanguage) },
+                                onSelectPalette = appViewModel::changePalette,
+                                onSelectStorageMode = appViewModel::changeStorageMode,
+                                onPickExternalFolder = { folderPickerLauncher.launch(null) },
+                                onAuthorizeFileAccess = appViewModel::authorizeFileAccessDialog,
+                                onRevokeFileAccess = appViewModel::revokeFileAccess,
+                                onRequestNotificationPermission = requestNotificationPermission,
+                                onRequestCameraPermission = requestCameraPermission,
+                                onRequestMicrophonePermission = requestMicrophonePermission,
+                                onBackToSplash = appViewModel::onBackToSplash,
+                                onContinueAsGuest = appViewModel::onLoginContinueAsGuest,
+                                onAuthenticated = {
+                                    appViewModel.onAuthenticated()
+                                    val activeName = store.currentUser()
+                                    val fb = firebaseAuth.currentUser
+                                    if (fb != null && !activeName.isNullOrBlank()) {
+                                        syncVerifiedProfile(fb, activeName, false)
+                                    }
+                                },
+                                onGoogleAuthSuccess = { fbUser ->
+                                    val (linkedAcct, wasMigrated) = store.findOrLinkGoogleAccount(
+                                        firebaseUid = fbUser.uid,
+                                        email = fbUser.email.orEmpty(),
+                                        displayName = fbUser.displayName.orEmpty()
+                                    )
+                                    firebaseUser = fbUser
+                                    syncVerifiedProfile(fbUser, linkedAcct.username, wasMigrated)
+                                    appViewModel.onAuthenticated()
+                                    if (wasMigrated) {
+                                        Toast.makeText(
+                                            ctx,
+                                            if (effectiveLanguage == AppLanguage.AR) {
+                                                "تم ترحيل حسابك المحلي '${linkedAcct.username}' تلقائياً."
+                                            } else {
+                                                "Migrated your existing local account '${linkedAcct.username}'."
+                                            },
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                },
+                                onMigrationRequired = { legacyUsername ->
+                                    migrationError = null
+                                    appViewModel.startPendingMigration(legacyUsername)
+                                },
+                                onOpenDevConsole = { showDevConsole = true },
+                                onCheckForUpdates = onRetryPolicy,
+                                onGoogleSignOut = onGoogleSignOut
+                            )
+                        }
+                        state.screen == "home" -> {
+                            HomeScreen(
+                                app = appViewModel.appState,
+                                circuit = appViewModel.circuit,
+                                history = appViewModel.history,
+                                store = store,
+                                pal = pal,
+                                selectedPalette = state.selectedPalette,
+                                storageMode = state.storageMode,
+                                externalFolderName = state.externalFolderName,
+                                showGrid = state.showGrid,
+                                followSystem = state.followSystem,
+                                selectedLanguage = state.selectedLanguage,
+                                homeTab = state.homeTab,
+                                isGuest = state.isGuest,
+                                initialChooserOpen = state.openNewChooserOnHome,
+                                fileSaveAuthorized = state.fileSaveAuthorized,
+                                hasExternalFolderPerm = state.hasExternalFolderPerm,
+                                notifPermissionGranted = state.notifPermGranted,
+                                cameraPermissionGranted = state.cameraPermGranted,
+                                micPermissionGranted = state.micPermGranted,
+                                authorizedFileAction = state.authorizedFileAction,
+                                onConsumeAuthorizedFileAction = appViewModel::consumeAuthorizedFileAction,
+                                onConsumedInitialChooser = appViewModel::consumeInitialChooser,
+                                onSelectHomeTab = appViewModel::setHomeTab,
+                                onOpenProjectInEditor = appViewModel::openProjectInEditor,
+                                onEnterEditorAfterCreate = appViewModel::enterEditorAfterHomeCreation,
+                                onTheme = { appViewModel.toggleTheme(effectiveDark) },
+                                onToggleGrid = appViewModel::toggleGrid,
+                                onToggleFollowSystem = appViewModel::toggleFollowSystem,
+                                onSelectLanguage = appViewModel::changeLanguage,
+                                onQuickToggleLanguage = { appViewModel.quickToggleLanguage(effectiveLanguage) },
+                                onSelectPalette = appViewModel::changePalette,
+                                onSelectStorageMode = appViewModel::changeStorageMode,
+                                onPickExternalFolder = { folderPickerLauncher.launch(null) },
+                                onAuthorizeFileAccess = appViewModel::authorizeFileAccessDialog,
+                                onRevokeFileAccess = appViewModel::revokeFileAccess,
+                                onRequestNotificationPermission = requestNotificationPermission,
+                                onRequestCameraPermission = requestCameraPermission,
+                                onRequestMicrophonePermission = requestMicrophonePermission,
+                                onPermissionsChanged = appViewModel::refreshPermissions,
+                                onRequireFileSaveAuth = appViewModel::requestFileSaveAuth,
+                                onSwitchUser = appViewModel::switchToUserAccount,
+                                onSwitchToLogin = appViewModel::switchToLogin,
+                                onRequireLogin = appViewModel::requireLoginFromGuest,
+                                onLogout = appViewModel::logout,
+                                onDeleteAccount = appViewModel::deleteCurrentAccount,
+                                onOpenDevConsole = { showDevConsole = true },
+                                onCheckForUpdates = onRetryPolicy,
+                                onGoogleSignOut = onGoogleSignOut
+                            )
+                        }
+                        else -> {
+                            EditorScreen(
+                                app = appViewModel.appState,
+                                circuit = appViewModel.circuit,
+                                history = appViewModel.history,
+                                store = store,
+                                pal = pal,
+                                selectedPalette = state.selectedPalette,
+                                storageMode = state.storageMode,
+                                externalFolderName = state.externalFolderName,
+                                showGrid = state.showGrid,
+                                followSystem = state.followSystem,
+                                selectedLanguage = state.selectedLanguage,
+                                projectName = state.projectName,
+                                circuitSessionId = state.circuitSessionId,
+                                recoveredCopiedGroupJson = recoveredCopiedJson,
+                                isGuest = state.isGuest,
+                                fileSaveAuthorized = state.fileSaveAuthorized,
+                                hasExternalFolderPerm = state.hasExternalFolderPerm,
+                                notifPermissionGranted = state.notifPermGranted,
+                                cameraPermissionGranted = state.cameraPermGranted,
+                                micPermissionGranted = state.micPermGranted,
+                                authorizedFileAction = state.authorizedFileAction,
+                                onConsumeAuthorizedFileAction = appViewModel::consumeAuthorizedFileAction,
+                                onConsumedRecoveredCopiedGroup = appViewModel::clearRecoveredCopiedGroup,
+                                onProjectNameChanged = appViewModel::setProjectName,
+                                onExitEditor = appViewModel::exitEditorToHome,
+                                onPersistRecoverySnapshot = appViewModel::persistRecoverySnapshot,
+                                onTheme = { appViewModel.toggleTheme(effectiveDark) },
+                                onToggleGrid = appViewModel::toggleGrid,
+                                onToggleFollowSystem = appViewModel::toggleFollowSystem,
+                                onSelectLanguage = appViewModel::changeLanguage,
+                                onQuickToggleLanguage = { appViewModel.quickToggleLanguage(effectiveLanguage) },
+                                onSelectPalette = appViewModel::changePalette,
+                                onSelectStorageMode = appViewModel::changeStorageMode,
+                                onPickExternalFolder = { folderPickerLauncher.launch(null) },
+                                onAuthorizeFileAccess = appViewModel::authorizeFileAccessDialog,
+                                onRevokeFileAccess = appViewModel::revokeFileAccess,
+                                onRequestNotificationPermission = requestNotificationPermission,
+                                onRequestCameraPermission = requestCameraPermission,
+                                onRequestMicrophonePermission = requestMicrophonePermission,
+                                onRequireFileSaveAuth = appViewModel::requestFileSaveAuth,
+                                onSwitchUser = appViewModel::switchToUserAccount,
+                                onSwitchToLogin = appViewModel::switchToLogin,
+                                onRequireLogin = appViewModel::requireLoginFromGuest,
+                                onLogout = appViewModel::logout,
+                                onDeleteAccount = appViewModel::deleteCurrentAccount,
+                                onOpenDevConsole = { showDevConsole = true },
+                                onCheckForUpdates = onRetryPolicy,
+                                onGoogleSignOut = onGoogleSignOut
+                            )
+                        }
+                    }
+
+                    if (state.showGlobalFileSecurity) {
+                        FileSecurityPermissionDialog(
+                            pal = pal,
+                            onAuthorizeFolder = appViewModel::onStartExternalFolderAuth,
+                            onAuthorizeAppStorage = appViewModel::onAppStorageAuthorized,
+                            onDeny = appViewModel::onDenyFileSecurity
+                        )
+                    }
+                }
+            }
+
+            if (!state.storeReady) {
+                Box(Modifier.fillMaxSize().background(pal.bg), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = pal.primary)
+                }
+            } else if (activeFirebaseUser != null) {
+                key(activeFirebaseUser.uid) {
+                    val remoteRepository = remember(activeFirebaseUser.uid) {
+                        RemoteControlRepository(appCtx)
+                    }
+                    val remoteVm: RemoteControlViewModel = viewModel(
+                        key = "remote_control_${activeFirebaseUser.uid}",
+                        factory = viewModelFactory {
+                            initializer {
+                                RemoteControlViewModel(
+                                    repository = remoteRepository,
+                                    store = store,
+                                    currentUserId = activeFirebaseUser.uid,
+                                    email = activeFirebaseUser.email.orEmpty(),
+                                    isEmailVerified = activeFirebaseUser.isEmailVerified,
+                                    localUsernameProvider = { store.currentUser().orEmpty() }
+                                )
+                            }
+                        }
+                    )
+                    val effectivePolicy by remoteVm.effectivePolicy.collectAsStateWithLifecycle()
+
+                    LaunchedEffect(state.activeUser) {
+                        remoteVm.updateLocalUsername(state.activeUser.orEmpty())
+                    }
+
+                    CompositionLocalProvider(LocalEffectivePolicy provides effectivePolicy) {
+                        workspaceContent(remoteRepository) { remoteVm.refresh() }
+                    }
+                }
+            } else {
+                // Offline/Guest/Unauthenticated mode: evaluate cached policy locally with ZERO Firestore listeners
+                val cachedEffectivePolicy = remember(state.storeReady, state.activeUser, state.isGuest) {
+                    val cachedPolicy = AppPolicy.fromCacheJson(store.cachedRemotePolicyJson()) ?: AppPolicy()
+                    val cachedRules = AccessRule.fromCacheJson(store.cachedAccessRulesJson())
+                    PolicyEvaluator.evaluate(
+                        policy = cachedPolicy,
+                        rules = cachedRules,
+                        deviceId = store.installId(),
+                        email = "",
+                        username = state.activeUser.orEmpty(),
+                        versionCode = BuildConfig.VERSION_CODE,
+                        versionName = BuildConfig.VERSION_NAME,
+                        isDevAccount = false,
+                        syncedFromCloud = false
+                    )
+                }
+                CompositionLocalProvider(LocalEffectivePolicy provides cachedEffectivePolicy) {
+                    workspaceContent(null) { }
+                }
             }
         }
     }
