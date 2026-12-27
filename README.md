@@ -88,17 +88,23 @@ See [`SECURITY.md`](SECURITY.md) for full details:
 
 ## 📱 App Screenshots
 
-Fresh **V3.8** UI mockups showcasing authentication, project management, digital/analog simulation, truth table verification, and settings/update controls.
+All screenshots below are captured directly from **Logic Lab** on Android.
 
-| Splash & Sign-In | Home & Lessons (Dark) | Circuit Editor (Full Mode) |
+### 1. Onboarding & Authentication
+| Splash & Quick Guide | Login Screen | Register Screen |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/v38_splash_auth.jpg" width="220" alt="V3.8 Splash and Sign-In Screen" /> | <img src="docs/screenshots/v38_home_dark.jpg" width="220" alt="V3.8 Home Dashboard and Lessons" /> | <img src="docs/screenshots/v38_editor_digital.jpg" width="220" alt="V3.8 Circuit Editor Digital and Analog" /> |
-| Google Sign-In, In-App Account & limited Guest mode | Recent projects, mode badges & 35 built-in lessons | 74xx IC wiring, Bezier signal glow & warning badge |
+| <img src="docs/screenshots/Screenshot_20261223_202430_Logiclab.jpg" width="210" alt="Splash and Quick Guide" /> | <img src="docs/screenshots/Screenshot_20261223_202439_Logiclab.jpg" width="210" alt="Login Screen" /> | <img src="docs/screenshots/Screenshot_20261223_202452_Logiclab.jpg" width="210" alt="Register Screen" /> |
+| Workbench overview & step-by-step guide | User / Organization login & Guest mode | Account creation & organization enrollment |
 
-| Truth Table (Light Mode) | Settings & Check for Updates |
-| :---: | :---: |
-| <img src="docs/screenshots/v38_truth_table_light.jpg" width="220" alt="V3.8 Truth Table in Light Mode" /> | <img src="docs/screenshots/v38_settings_updates.jpg" width="220" alt="V3.8 Settings Nickname and Update Check" /> |
-| Light CAD grid with paginated `BigInteger` truth table | Custom nickname, `V3.8 (30800)` info & GitHub update link |
+### 2. Home Hub, Lessons, Teams, New Project & Settings
+| Projects Tab | Learn Tab | Teams Tab | New Project | Settings & Themes |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/Screenshot_20261223_202610_Logiclab.jpg" width="165" alt="Home Projects Tab" /> | <img src="docs/screenshots/Screenshot_20261223_202653_Logiclab.jpg" width="165" alt="Home Learn Tab" /> | <img src="docs/screenshots/Screenshot_20261223_202658_Logiclab.jpg" width="165" alt="Home Teams Tab" /> | <img src="docs/screenshots/Screenshot_20261223_202717_Logiclab.jpg" width="165" alt="New Project Screen" /> | <img src="docs/screenshots/Screenshot_20261223_202801_Logiclab.jpg" width="165" alt="Settings and Accent Themes" /> |
+
+### 3. Circuit Editor, Import/Export, Truth Table & Full Analog Mode
+| Digital Editor (Normal) | Import Project | Export Project | Truth Table | Full Analog & Warning |
+| :---: | :---: | :---: | :---: | :---: |
+| <img src="docs/screenshots/Screenshot_20261223_202823_Logiclab.jpg" width="165" alt="Digital Circuit Editor" /> | <img src="docs/screenshots/Screenshot_20261223_202917_Logiclab.jpg" width="165" alt="Import Project Dialog" /> | <img src="docs/screenshots/Screenshot_20261223_202930_Logiclab.jpg" width="165" alt="Export Project Dialog" /> | <img src="docs/screenshots/Screenshot_20261223_202946_Logiclab.jpg" width="165" alt="Truth Table Dialog" /> | <img src="docs/screenshots/Screenshot_20261223_203027_Logiclab.jpg" width="165" alt="Full Analog Mode with Overcurrent Warning" /> |
 
 ---
 
