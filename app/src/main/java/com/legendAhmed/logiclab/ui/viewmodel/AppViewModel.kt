@@ -630,7 +630,8 @@ class AppViewModel(
                 showSplash = false,
                 pendingMigrationUsername = null,
                 screen = "home",
-                activeUser = store.currentUser()
+                activeUser = store.currentUser(),
+                permTick = it.permTick + 1
             )
         }
         refreshAppearanceFromStore()

@@ -404,6 +404,8 @@ fun LegacyMigrationScreen(
     projectCount: Int,
     pal: Pal,
     errorMessage: String?,
+    currentVerifiedEmail: String? = null,
+    onUseCurrentGoogleAccount: (() -> Unit)? = null,
     onAuthVerified: (FirebaseUser) -> Unit,
     onAuthError: (String) -> Unit,
     onSignOutAccount: () -> Unit,
@@ -534,8 +536,38 @@ fun LegacyMigrationScreen(
                     }
                 }
                 Spacer(Modifier.height(18.dp))
+                if (!currentVerifiedEmail.isNullOrBlank() && onUseCurrentGoogleAccount != null) {
+                    Button(
+                        onClick = onUseCurrentGoogleAccount,
+                        shape = RoundedCornerShape(6.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = pal.primary,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("migration_use_current_google_button")
+                    ) {
+                        Text(
+                            text = if (isAr) {
+                                "الربط والمتابعة بـ $currentVerifiedEmail"
+                            } else {
+                                "Link & Continue as $currentVerifiedEmail"
+                            },
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
                 GoogleSignInButton(
-                    label = if (isAr) "توثيق وترحيل عبر Google (Firebase)" else "Verify & Migrate with Google",
+                    label = if (!currentVerifiedEmail.isNullOrBlank()) {
+                        if (isAr) "اختيار حساب Google آخر" else "Choose Another Google Account"
+                    } else {
+                        if (isAr) "توثيق وترحيل عبر Google (Firebase)" else "Verify & Migrate with Google"
+                    },
                     pal = pal,
                     onAuthSuccess = onAuthVerified,
                     onAuthError = onAuthError

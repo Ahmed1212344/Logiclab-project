@@ -380,6 +380,44 @@ fun App(appViewModel: AppViewModel) {
                             val savedProjectsCount = remember(legacyAccountToMigrate.username) {
                                 store.names().size
                             }
+                            val completeLegacyMigration: (FirebaseUser) -> Unit = { fbUser ->
+                                val fbEmail = fbUser.email.orEmpty()
+                                if (!fbUser.isEmailVerified || fbEmail.isBlank()) {
+                                    migrationError = if (effectiveLanguage == AppLanguage.AR) {
+                                        "يرجى اختيار حساب Google ببريد إلكتروني موثّق."
+                                    } else {
+                                        "Please select a Google account with a verified email."
+                                    }
+                                } else {
+                                    val (migrated, err) = store.migrateAccountToFirebase(
+                                        username = legacyAccountToMigrate.username,
+                                        firebaseUid = fbUser.uid,
+                                        verifiedEmail = fbEmail,
+                                        provider = "firebase_linked",
+                                        ar = effectiveLanguage == AppLanguage.AR
+                                    )
+                                    if (migrated != null) {
+                                        migrationError = null
+                                        firebaseUser = fbUser
+                                        syncVerifiedProfile(fbUser, migrated.username, true)
+                                        appViewModel.onAuthenticated()
+                                        Toast.makeText(
+                                            ctx,
+                                            if (effectiveLanguage == AppLanguage.AR) {
+                                                "تم ترحيل '${migrated.username}' بنجاح وحفظ جميع مشاريعك."
+                                            } else {
+                                                "Migrated '${migrated.username}' with all local projects preserved."
+                                            },
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } else {
+                                        migrationError = err
+                                    }
+                                }
+                            }
+                            val currentVerifiedFb = activeFirebaseUser?.takeIf {
+                                it.isEmailVerified && !it.email.isNullOrBlank()
+                            }
                             LegacyMigrationScreen(
                                 username = legacyAccountToMigrate.username,
                                 existingEmail = legacyAccountToMigrate.email,
@@ -387,41 +425,11 @@ fun App(appViewModel: AppViewModel) {
                                 projectCount = savedProjectsCount,
                                 pal = pal,
                                 errorMessage = migrationError,
-                                onAuthVerified = { fbUser ->
-                                    val fbEmail = fbUser.email.orEmpty()
-                                    if (!fbUser.isEmailVerified || fbEmail.isBlank()) {
-                                        migrationError = if (effectiveLanguage == AppLanguage.AR) {
-                                            "يرجى اختيار حساب Google ببريد إلكتروني موثّق."
-                                        } else {
-                                            "Please select a Google account with a verified email."
-                                        }
-                                    } else {
-                                        val (migrated, err) = store.migrateAccountToFirebase(
-                                            username = legacyAccountToMigrate.username,
-                                            firebaseUid = fbUser.uid,
-                                            verifiedEmail = fbEmail,
-                                            provider = "firebase_linked",
-                                            ar = effectiveLanguage == AppLanguage.AR
-                                        )
-                                        if (migrated != null) {
-                                            migrationError = null
-                                            firebaseUser = fbUser
-                                            syncVerifiedProfile(fbUser, migrated.username, true)
-                                            appViewModel.onAuthenticated()
-                                            Toast.makeText(
-                                                ctx,
-                                                if (effectiveLanguage == AppLanguage.AR) {
-                                                    "تم ترحيل '${migrated.username}' بنجاح وحفظ جميع مشاريعك."
-                                                } else {
-                                                    "Migrated '${migrated.username}' with all local projects preserved."
-                                                },
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                        } else {
-                                            migrationError = err
-                                        }
-                                    }
+                                currentVerifiedEmail = currentVerifiedFb?.email,
+                                onUseCurrentGoogleAccount = currentVerifiedFb?.let { fb ->
+                                    { completeLegacyMigration(fb) }
                                 },
+                                onAuthVerified = completeLegacyMigration,
                                 onAuthError = { msg -> migrationError = msg },
                                 onSignOutAccount = {
                                     migrationError = null

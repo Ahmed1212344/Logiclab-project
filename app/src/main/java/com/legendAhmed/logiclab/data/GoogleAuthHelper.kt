@@ -22,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,6 +48,7 @@ import com.legendAhmed.logiclab.R
 import com.legendAhmed.logiclab.ui.theme.Pal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -140,13 +142,24 @@ fun onGoogleSignInClicked(
     scope.launch {
         try {
             val cred = credentialManager.getCredential(activity, request).credential
-            if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
-                val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
-                val result = Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
-                val user = result.user
-                if (user != null) onAuthSuccess(user) else onAuthError("Google Sign-In returned no user account")
-            } else {
-                onAuthError("Unexpected credential type returned")
+            // Run Firebase sign-in and callback non-cancellably: AuthStateListener fires as soon
+            // as signInWithCredential succeeds, which recomposes MainActivity and can dispose the
+            // calling composable's rememberCoroutineScope() before onAuthSuccess runs.
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                if (cred is CustomCredential && cred.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                    val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
+                    val result = Firebase.auth
+                        .signInWithCredential(GoogleAuthProvider.getCredential(token, null))
+                        .await()
+                    val user = result.user
+                    if (user != null) {
+                        onAuthSuccess(user)
+                    } else {
+                        onAuthError("Google Sign-In returned no user account")
+                    }
+                } else {
+                    onAuthError("Unexpected credential type returned")
+                }
             }
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
@@ -194,6 +207,8 @@ fun GoogleSignInButton(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val currentOnAuthSuccess by rememberUpdatedState(onAuthSuccess)
+    val currentOnAuthError by rememberUpdatedState(onAuthError)
     var isLoading by remember { mutableStateOf(false) }
 
     Button(
@@ -205,11 +220,11 @@ fun GoogleSignInButton(
                     credentialManager = credentialManager,
                     onAuthSuccess = { user ->
                         isLoading = false
-                        onAuthSuccess(user)
+                        currentOnAuthSuccess(user)
                     },
                     onAuthError = { msg ->
                         isLoading = false
-                        onAuthError(msg)
+                        currentOnAuthError(msg)
                     },
                     scope = scope,
                     onAuthCancelled = { isLoading = false }
