@@ -162,8 +162,19 @@ fun onGoogleSignInClicked(
                 }
             }
         } catch (e: GetCredentialCancellationException) {
-            Log.w("Auth", "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
-            onAuthCancelled()
+            val detail = e.message.orEmpty()
+            val isReauthOrConfigFailure = detail.contains("reauth", ignoreCase = true) ||
+                detail.contains("[16]") ||
+                detail.contains("DEVELOPER_ERROR", ignoreCase = true)
+            if (isReauthOrConfigFailure) {
+                Log.e("Auth", "Google Sign-In rejected by Play Services: $detail", e)
+                onAuthError(
+                    "Google Sign-In failed ($detail). Check that this build's SHA-1 fingerprint is registered in Firebase Console and matches your updated google-services.json."
+                )
+            } else {
+                Log.w("Auth", "Google Sign-In flow cancelled or dismissed: $detail", e)
+                onAuthCancelled()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
