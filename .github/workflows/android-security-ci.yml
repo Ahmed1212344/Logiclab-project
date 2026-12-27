@@ -20,7 +20,7 @@ jobs:
       - name: Verify no keystores, Firebase backend files, or secrets are committed
         run: |
           set -euo pipefail
-          FORBIDDEN=$(git ls-files | grep -E '(\.jks$|\.p12$|\.pem$|\.pk8$|debug\.keystore(\.base64)?$|^\.env$|^\.env\.|key\.properties$|secrets\.properties$|google-services\.json$|firebase-applet-config\.json$|firestore\.rules$|firebase-blueprint\.json$|firestore\.test\.js$|firebase\.json$|PRIVATE_FIREBASE_SETUP\.md$)' | grep -v '^\.env\.example$' || true)
+          FORBIDDEN=$(git ls-files | grep -E '(\.jks$|\.p12$|\.pem$|\.pk8$|debug\.keystore(\.base64)?$|^\.env$|^\.env\.|key\.properties$|secrets\.properties$|google-services\.json$|firebase-applet-config\.json$|firebase_applet_config\.xml$|firestore\.rules$|firebase-blueprint\.json$|firestore\.test\.js$|firebase\.json$|PRIVATE_FIREBASE_SETUP\.md$)' | grep -v '^\.env\.example$' || true)
           if [ -n "$FORBIDDEN" ]; then
             echo "ERROR: Sensitive or private Firebase files committed to repository:"
             echo "$FORBIDDEN"
@@ -40,7 +40,9 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+      FIREBASE_APPLET_CONFIG_XML: ${{ secrets.FIREBASE_APPLET_CONFIG_XML }}
       DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+      BOOTSTRAP_DEV_EMAIL: ${{ secrets.BOOTSTRAP_DEV_EMAIL }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -48,11 +50,11 @@ jobs:
       - name: Check owner-only secrets availability
         id: secrets_check
         run: |
-          if [ -n "${GOOGLE_SERVICES_JSON:-}" ] && [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
+          if [ -n "${GOOGLE_SERVICES_JSON:-}" ] && [ -n "${FIREBASE_APPLET_CONFIG_XML:-}" ] && [ -n "${DEBUG_KEYSTORE_BASE64:-}" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
           else
             echo "configured=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Owner-only secrets (GOOGLE_SERVICES_JSON, DEBUG_KEYSTORE_BASE64) are not set (expected on public forks). Skipping private Gradle build."
+            echo "::notice::Owner-only secrets (GOOGLE_SERVICES_JSON, FIREBASE_APPLET_CONFIG_XML, DEBUG_KEYSTORE_BASE64) are not set (expected on public forks). Skipping private Gradle build."
           fi
 
       - name: Hydrate private config & signing keystore (owner repo only)
@@ -60,6 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+          printf '%s' "$FIREBASE_APPLET_CONFIG_XML" > app/src/main/res/values/firebase_applet_config.xml
           printf '%s' "$DEBUG_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > debug.keystore
 
       - name: Set up JDK 17
@@ -80,4 +83,4 @@ jobs:
       - name: Clean up hydrated secrets
         if: always()
         run: |
-          rm -f app/google-services.json debug.keystore
+          rm -f app/google-services.json app/src/main/res/values/firebase_applet_config.xml debug.keystore

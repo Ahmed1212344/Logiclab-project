@@ -502,7 +502,8 @@ fun DevDevicesTab(
             }
         } else {
             items(filtered, key = { it.id }) { dev ->
-                val isDevPhone = dev.email.equals(BOOTSTRAP_DEV_EMAIL, ignoreCase = true)
+                val isDevPhone = BOOTSTRAP_DEV_EMAIL.isNotBlank() &&
+                    dev.email.equals(BOOTSTRAP_DEV_EMAIL, ignoreCase = true)
                 val matching = rules.filter { it.active && it.matches(dev.id, dev.email, dev.username, dev.versionCode) }
                 val isWhitelisted = matching.any { RuleType.fromWire(it.ruleType) == RuleType.WHITELIST }
                 val isBlacklisted = !isWhitelisted && matching.any { RuleType.fromWire(it.ruleType) == RuleType.BLACKLIST }

@@ -1,7 +1,25 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.google.services)
+}
+
+val localSecrets = Properties().apply {
+    val secretsFile = rootProject.file("secrets.properties")
+    if (secretsFile.isFile) {
+        secretsFile.inputStream().use(::load)
+    }
+}
+
+fun secretOrEnv(name: String): String {
+    val raw = localSecrets.getProperty(name) ?: System.getenv(name).orEmpty()
+    return raw.trim()
+        .replace("\r", "")
+        .replace("\n", "")
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"")
 }
 
 android {
@@ -17,6 +35,8 @@ android {
         // then bump 2nd up to 10, then bump 3rd. History: V2.4, V3.5, V3.5.2, V3.7 -> V3.8
         versionCode = 30800
         versionName = "3.8"
+
+        buildConfigField("String", "BOOTSTRAP_DEV_EMAIL", "\"${secretOrEnv("BOOTSTRAP_DEV_EMAIL")}\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

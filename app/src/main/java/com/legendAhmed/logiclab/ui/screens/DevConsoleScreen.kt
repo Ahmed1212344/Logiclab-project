@@ -389,7 +389,14 @@ private fun DevAdminsDialog(
                             fontWeight = FontWeight.Bold,
                             fontSize = 11.5.sp
                         )
-                        Text(BOOTSTRAP_DEV_EMAIL, color = pal.ink, fontSize = 11.5.sp, fontFamily = TechMonoFont)
+                        Text(
+                            BOOTSTRAP_DEV_EMAIL.ifBlank {
+                                if (isAr) "غير مضبوط محلياً" else "Not configured locally"
+                            },
+                            color = pal.ink,
+                            fontSize = 11.5.sp,
+                            fontFamily = TechMonoFont
+                        )
                     }
                 }
 

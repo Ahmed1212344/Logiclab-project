@@ -8,10 +8,12 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import com.legendAhmed.logiclab.BuildConfig
 import org.json.JSONArray
 import org.json.JSONObject
 
-const val BOOTSTRAP_DEV_EMAIL = "ahm15082008@gmail.com"
+val BOOTSTRAP_DEV_EMAIL: String
+    get() = BuildConfig.BOOTSTRAP_DEV_EMAIL.trim().lowercase()
 const val POLICY_CONFIG_DOC_ID = "policy"
 
 enum class FeatureGroup(val titleEn: String, val titleAr: String) {
@@ -588,8 +590,15 @@ fun accessRuleDocId(targetType: TargetType, rawValue: String): String {
     }
 }
 
-fun isBootstrapDevEmail(email: String?, isEmailVerified: Boolean): Boolean =
-    isEmailVerified && email?.trim().equals(BOOTSTRAP_DEV_EMAIL, ignoreCase = true)
+fun isBootstrapDevEmail(
+    email: String?,
+    isEmailVerified: Boolean,
+    configuredDevEmail: String = BOOTSTRAP_DEV_EMAIL
+): Boolean {
+    val expected = configuredDevEmail.trim()
+    val actual = email?.trim().orEmpty()
+    return isEmailVerified && expected.isNotEmpty() && actual.equals(expected, ignoreCase = true)
+}
 
 /**
  * Pure deterministic policy evaluator shared by the app runtime and JVM unit tests.

@@ -42,7 +42,7 @@ class PolicyEvaluatorTest {
             policy = policy,
             rules = blacklist,
             deviceId = "d_test",
-            email = "ahm15082008@gmail.com",
+            email = "dev@example.com",
             username = "ahmed",
             versionCode = 1,
             versionName = "1.0",
@@ -198,11 +198,14 @@ class PolicyEvaluatorTest {
         assertEquals("device_d_1234abcd", accessRuleDocId(TargetType.DEVICE_ID, "d_1234abcd"))
         assertEquals("version_7", accessRuleDocId(TargetType.VERSION_CODE, "v7"))
         assertEquals("username_ahmed_ali", accessRuleDocId(TargetType.USERNAME, "  Ahmed Ali "))
-        assertEquals("email_ahm15082008_at_gmail_dot_com", accessRuleDocId(TargetType.EMAIL, "Ahm15082008@gmail.com"))
+        assertEquals("email_dev_at_example_dot_com", accessRuleDocId(TargetType.EMAIL, "Dev@example.com"))
 
-        assertTrue(isBootstrapDevEmail("Ahm15082008@gmail.com", isEmailVerified = true))
-        assertFalse(isBootstrapDevEmail("Ahm15082008@gmail.com", isEmailVerified = false))
-        assertFalse(isBootstrapDevEmail("other@gmail.com", isEmailVerified = true))
+        assertTrue(isBootstrapDevEmail("dev@example.com", isEmailVerified = true, configuredDevEmail = "dev@example.com"))
+        assertTrue(isBootstrapDevEmail("DEV@EXAMPLE.COM", isEmailVerified = true, configuredDevEmail = "dev@example.com"))
+        assertFalse(isBootstrapDevEmail("dev@example.com", isEmailVerified = false, configuredDevEmail = "dev@example.com"))
+        assertFalse(isBootstrapDevEmail("other@example.com", isEmailVerified = true, configuredDevEmail = "dev@example.com"))
+        assertFalse(isBootstrapDevEmail("", isEmailVerified = true, configuredDevEmail = ""))
+        assertFalse(isBootstrapDevEmail("dev@example.com", isEmailVerified = true, configuredDevEmail = ""))
     }
 
     @Test
