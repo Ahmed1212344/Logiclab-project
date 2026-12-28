@@ -138,6 +138,7 @@ fun LoginScreen(
     onMigrationRequired: (String) -> Unit = {},
     onOpenDevConsole: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
     onGoogleSignOut: () -> Unit = {},
     loginViewModel: LoginViewModel = viewModel()
 ) {
@@ -1141,6 +1142,7 @@ fun LoginScreen(
             onLogout = { loginViewModel.setShowSettings(false) },
             onOpenDevConsole = onOpenDevConsole,
             onCheckForUpdates = onCheckForUpdates,
+            onOpenWhatsNew = onOpenWhatsNew,
             onGoogleSignOut = onGoogleSignOut,
             onClose = { loginViewModel.setShowSettings(false) }
         )

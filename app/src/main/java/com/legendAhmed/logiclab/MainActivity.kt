@@ -70,6 +70,7 @@ import com.legendAhmed.logiclab.ui.screens.HomeScreen
 import com.legendAhmed.logiclab.ui.screens.LegacyMigrationScreen
 import com.legendAhmed.logiclab.ui.screens.LoginScreen
 import com.legendAhmed.logiclab.ui.screens.SplashScreen
+import com.legendAhmed.logiclab.ui.screens.WhatsNewScreen
 import com.legendAhmed.logiclab.ui.theme.LogicLabTheme
 import com.legendAhmed.logiclab.ui.theme.Pal
 import com.legendAhmed.logiclab.ui.viewmodel.AppEvent
@@ -144,6 +145,7 @@ fun App(appViewModel: AppViewModel) {
     val firebaseAuth = remember { Firebase.auth }
     var firebaseUser by remember { mutableStateOf<FirebaseUser?>(firebaseAuth.currentUser) }
     var showDevConsole by rememberSaveable { mutableStateOf(false) }
+    var showWhatsNew by rememberSaveable { mutableStateOf(false) }
     var migrationError by remember { mutableStateOf<String?>(null) }
 
     DisposableEffect(firebaseAuth) {
@@ -178,6 +180,7 @@ fun App(appViewModel: AppViewModel) {
 
     val onGoogleSignOut: () -> Unit = {
         showDevConsole = false
+        showWhatsNew = false
         store.onLocalMutation = null
         appViewModel.logout()
         signOutGoogle(
@@ -372,6 +375,26 @@ fun App(appViewModel: AppViewModel) {
                 val effectivePolicy = LocalEffectivePolicy.current
                 Box(Modifier.fillMaxSize().background(pal.bg)) {
                     when {
+                        effectivePolicy.isBlocked && !effectivePolicy.isDevAccount -> {
+                            AccessRestrictedScreen(
+                                reason = effectivePolicy.blockReason,
+                                deviceId = effectivePolicy.deviceId,
+                                versionName = effectivePolicy.installedVersionName,
+                                versionCode = effectivePolicy.installedVersionCode,
+                                updateUrl = effectivePolicy.updateUrl,
+                                pal = pal,
+                                onRetry = onRetryPolicy,
+                                onSignOut = {
+                                    onGoogleSignOut()
+                                }
+                            )
+                        }
+                        showWhatsNew -> {
+                            WhatsNewScreen(
+                                pal = pal,
+                                onBack = { showWhatsNew = false }
+                            )
+                        }
                         state.showSplash -> {
                             SplashScreen(
                                 pal = pal,
@@ -379,7 +402,8 @@ fun App(appViewModel: AppViewModel) {
                                 onNewCircuit = { appViewModel.onSplashContinueAsGuest(tab = 0, openChooser = true) },
                                 onOpenProject = { appViewModel.onSplashContinueAsGuest(tab = 0, openChooser = false) },
                                 onOpenIcLibrary = { appViewModel.onSplashContinueAsGuest(tab = 1, openChooser = false) },
-                                onExplore = appViewModel::onExploreFromSplash
+                                onExplore = appViewModel::onExploreFromSplash,
+                                onOpenWhatsNew = { showWhatsNew = true }
                             )
                         }
                         legacyAccountToMigrate != null -> {
@@ -452,20 +476,6 @@ fun App(appViewModel: AppViewModel) {
                                 },
                                 onToggleTheme = { appViewModel.toggleTheme(effectiveDark) },
                                 onToggleLanguage = { appViewModel.quickToggleLanguage(effectiveLanguage) }
-                            )
-                        }
-                        effectivePolicy.isBlocked && !effectivePolicy.isDevAccount -> {
-                            AccessRestrictedScreen(
-                                reason = effectivePolicy.blockReason,
-                                deviceId = effectivePolicy.deviceId,
-                                versionName = effectivePolicy.installedVersionName,
-                                versionCode = effectivePolicy.installedVersionCode,
-                                updateUrl = effectivePolicy.updateUrl,
-                                pal = pal,
-                                onRetry = onRetryPolicy,
-                                onSignOut = {
-                                    onGoogleSignOut()
-                                }
                             )
                         }
                         showDevConsole && effectivePolicy.isDevAccount && activeFirebaseUser != null && remoteRepository != null -> {
@@ -546,6 +556,7 @@ fun App(appViewModel: AppViewModel) {
                                 },
                                 onOpenDevConsole = { showDevConsole = true },
                                 onCheckForUpdates = onRetryPolicy,
+                                onOpenWhatsNew = { showWhatsNew = true },
                                 onGoogleSignOut = onGoogleSignOut
                             )
                         }
@@ -598,6 +609,7 @@ fun App(appViewModel: AppViewModel) {
                                 onDeleteAccount = appViewModel::deleteCurrentAccount,
                                 onOpenDevConsole = { showDevConsole = true },
                                 onCheckForUpdates = onRetryPolicy,
+                                onOpenWhatsNew = { showWhatsNew = true },
                                 onGoogleSignOut = onGoogleSignOut
                             )
                         }
@@ -650,6 +662,7 @@ fun App(appViewModel: AppViewModel) {
                                 onDeleteAccount = appViewModel::deleteCurrentAccount,
                                 onOpenDevConsole = { showDevConsole = true },
                                 onCheckForUpdates = onRetryPolicy,
+                                onOpenWhatsNew = { showWhatsNew = true },
                                 onGoogleSignOut = onGoogleSignOut
                             )
                         }

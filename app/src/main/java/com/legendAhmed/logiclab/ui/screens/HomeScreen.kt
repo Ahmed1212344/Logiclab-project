@@ -171,6 +171,7 @@ fun HomeScreen(
     onDeleteAccount: () -> Unit = {},
     onOpenDevConsole: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
     onGoogleSignOut: () -> Unit = {},
     homeViewModel: HomeViewModel = viewModel()
 ) {
@@ -1378,6 +1379,7 @@ fun HomeScreen(
             },
             onOpenDevConsole = onOpenDevConsole,
             onCheckForUpdates = onCheckForUpdates,
+            onOpenWhatsNew = onOpenWhatsNew,
             onGoogleSignOut = onGoogleSignOut,
             onClose = { homeViewModel.setShowSettings(false) }
         )

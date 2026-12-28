@@ -207,6 +207,7 @@ fun EditorScreen(
     onDeleteAccount: () -> Unit = {},
     onOpenDevConsole: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
     onGoogleSignOut: () -> Unit = {},
     editorViewModel: EditorViewModel = viewModel()
 ) {
@@ -1669,6 +1670,7 @@ fun EditorScreen(
             },
             onOpenDevConsole = onOpenDevConsole,
             onCheckForUpdates = onCheckForUpdates,
+            onOpenWhatsNew = onOpenWhatsNew,
             onGoogleSignOut = onGoogleSignOut,
             onClose = { editorViewModel.setShowSettings(false) }
         )

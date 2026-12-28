@@ -374,6 +374,7 @@ fun SettingsDialog(
     onDeleteAccount: () -> Unit = {},
     onOpenDevConsole: () -> Unit = {},
     onCheckForUpdates: () -> Unit = {},
+    onOpenWhatsNew: () -> Unit = {},
     onGoogleSignOut: () -> Unit = {},
     onClose: () -> Unit
 ) {
@@ -903,6 +904,25 @@ fun SettingsDialog(
                         Text(
                             if (isAr) "التحقق من التحديثات" else "Check for Updates",
                             color = pal.primary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 12.5.sp
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onClose()
+                            onOpenWhatsNew()
+                        },
+                        border = BorderStroke(1.dp, pal.border),
+                        shape = controlShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_whats_new_button")
+                    ) {
+                        Text(
+                            if (isAr) "ما الجديد في V3.8 · الميزات الجديدة" else "What's New in V3.8 · New Features",
+                            color = pal.ink,
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.5.sp
                         )

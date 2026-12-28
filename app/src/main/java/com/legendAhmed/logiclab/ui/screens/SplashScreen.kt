@@ -65,7 +65,8 @@ fun SplashScreen(
     onNewCircuit: () -> Unit,
     onOpenProject: () -> Unit,
     onOpenIcLibrary: () -> Unit,
-    onExplore: () -> Unit
+    onExplore: () -> Unit,
+    onOpenWhatsNew: () -> Unit = {}
 ) {
     val s = LocalAppStrings.current
     val cardShape = RoundedCornerShape(6.dp)
@@ -227,13 +228,41 @@ fun SplashScreen(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .height(44.dp)
+                        .height(48.dp)
                         .testTag("welcome_ic_library_button")
                 ) {
                     Icon(Icons.Default.Memory, contentDescription = null, tint = pal.primary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(s.icLibrary, color = pal.ink, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                 }
+            }
+
+            OutlinedButton(
+                onClick = onOpenWhatsNew,
+                border = BorderStroke(1.dp, pal.primary.copy(alpha = 0.55f)),
+                shape = cardShape,
+                colors = ButtonDefaults.outlinedButtonColors(containerColor = pal.card),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("splash_whats_new_button")
+            ) {
+                Text(
+                    text = "V3.8",
+                    color = pal.primary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = TechMonoFont
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (s.isArabic) "ما الجديد: حساب Google والمزامنة السحابية"
+                    else "What's New: Google Account & Cloud Sync",
+                    color = pal.ink,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
             // Technical Capability Strip
