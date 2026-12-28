@@ -159,9 +159,12 @@ fun ImportProjectDialog(
                             isImporting = true
                             error = null
                             scope.launch {
-                                val err = onImportByKey(keyText)
-                                isImporting = false
-                                if (err != null) error = err
+                                try {
+                                    val err = onImportByKey(keyText)
+                                    if (err != null) error = err
+                                } finally {
+                                    isImporting = false
+                                }
                             }
                         }
                     },
@@ -182,6 +185,7 @@ fun ExportProjectDialog(
     pal: Pal,
     generatedKey: String,
     isCloudSynced: Boolean = true,
+    cloudError: String? = null,
     onCopyKey: (String) -> Unit,
     onExportToLocal: () -> Unit,
     onDismiss: () -> Unit
@@ -208,9 +212,10 @@ fun ExportProjectDialog(
                         fontSize = 12.sp
                     )
                     if (!isCloudSynced) {
+                        val suffix = cloudError?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
                         Text(
-                            if (s.isArabic) "تم حفظ الرمز محلياً فقط. سجّل الدخول بحساب Google لمشاركته عبر الأجهزة."
-                            else "Saved on this device only. Sign in with Google to share this code across devices.",
+                            if (s.isArabic) "تم حفظ الرمز محلياً فقط$suffix. سجّل الدخول بحساب Google وتحقق من الاتصال لمشاركته عبر الأجهزة."
+                            else "Saved on this device only$suffix. Sign in with Google and check your connection to share across devices.",
                             color = Danger,
                             fontSize = 11.5.sp
                         )

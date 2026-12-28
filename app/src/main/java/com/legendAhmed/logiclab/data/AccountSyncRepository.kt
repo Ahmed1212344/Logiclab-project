@@ -20,12 +20,14 @@ import com.legendAhmed.logiclab.core.model.generateEnrollKey
 import com.legendAhmed.logiclab.core.model.normalizeKeyCode
 import java.security.MessageDigest
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 
 data class SyncedProfile(
     val username: String = "",
@@ -120,6 +122,19 @@ class AccountSyncRepository(
 
         fun safeFirestoreId(raw: String): String =
             raw.trim().replace(Regex("[^a-zA-Z0-9_\\-]"), "_").take(120).ifBlank { "id_${System.currentTimeMillis()}" }
+
+        fun formatFirestoreErrorShort(error: Throwable?): String {
+            if (error == null) return "UNKNOWN"
+            if (error is TimeoutCancellationException) return "TIMEOUT"
+            val fs = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (fs != null) {
+                return fs.code.name
+            }
+            val msg = error.message?.trim().orEmpty()
+            return if (msg.isNotBlank()) msg.take(80) else error::class.simpleName.orEmpty().ifBlank { "ERROR" }
+        }
     }
 
     private fun requireUserId(): String =
@@ -201,57 +216,77 @@ class AccountSyncRepository(
             val safeLang = if (languagePref == "ar") "ar" else "en"
 
             val docRef = db.collection("user_profiles").document(uid)
-            val snap = docRef.get().await()
-            if (!snap.exists()) {
-                docRef.set(
-                    mapOf(
-                        "ownerUid" to uid,
-                        "username" to safeUsername,
-                        "email" to verifiedEmail.take(160),
-                        "role" to safeRole,
-                        "orgName" to safeOrg,
-                        "authProvider" to safeProvider,
-                        "emailVerified" to true,
-                        "migratedFromLocal" to migratedFromLocal,
-                        "nickname" to safeNick,
-                        "avatarIcon" to safeAvatar,
-                        "darkPref" to safeDark,
-                        "paletteId" to safePalette,
-                        "showGrid" to showGrid,
-                        "languagePref" to safeLang,
-                        "followSystemPref" to followSystemPref,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                docRef.update(
-                    mapOf(
-                        "username" to safeUsername,
-                        "email" to verifiedEmail.take(160),
-                        "role" to safeRole,
-                        "orgName" to safeOrg,
-                        "authProvider" to safeProvider,
-                        "emailVerified" to true,
-                        "migratedFromLocal" to (migratedFromLocal || (snap.getBoolean("migratedFromLocal") == true)),
-                        "nickname" to safeNick,
-                        "avatarIcon" to safeAvatar,
-                        "darkPref" to safeDark,
-                        "paletteId" to safePalette,
-                        "showGrid" to showGrid,
-                        "languagePref" to safeLang,
-                        "followSystemPref" to followSystemPref,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            withTimeout(12_000L) {
+                val snap = docRef.get().await()
+                if (!snap.exists()) {
+                    docRef.set(
+                        mapOf(
+                            "ownerUid" to uid,
+                            "username" to safeUsername,
+                            "email" to verifiedEmail.take(160),
+                            "role" to safeRole,
+                            "orgName" to safeOrg,
+                            "authProvider" to safeProvider,
+                            "emailVerified" to true,
+                            "migratedFromLocal" to migratedFromLocal,
+                            "nickname" to safeNick,
+                            "avatarIcon" to safeAvatar,
+                            "darkPref" to safeDark,
+                            "paletteId" to safePalette,
+                            "showGrid" to showGrid,
+                            "languagePref" to safeLang,
+                            "followSystemPref" to followSystemPref,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    docRef.update(
+                        mapOf(
+                            "username" to safeUsername,
+                            "email" to verifiedEmail.take(160),
+                            "role" to safeRole,
+                            "orgName" to safeOrg,
+                            "authProvider" to safeProvider,
+                            "emailVerified" to true,
+                            "migratedFromLocal" to (migratedFromLocal || (snap.getBoolean("migratedFromLocal") == true)),
+                            "nickname" to safeNick,
+                            "avatarIcon" to safeAvatar,
+                            "darkPref" to safeDark,
+                            "paletteId" to safePalette,
+                            "showGrid" to showGrid,
+                            "languagePref" to safeLang,
+                            "followSystemPref" to followSystemPref,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun fetchProfileOnce(uid: String): Result<SyncedProfile?> = try {
+        val snap = withTimeout(12_000L) {
+            db.collection("user_profiles").document(uid).get().await()
+        }
+        Result.success(snap.toSyncedProfile())
+    } catch (e: TimeoutCancellationException) {
+        handleFirestoreError(e, OperationType.GET, "user_profiles/$uid")
+        Result.failure(e)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.GET, "user_profiles/$uid")
+        Result.failure(e)
     }
 
     // --- 2. Projects Sync (/users/{uid}/projects/{projectId}) ---
@@ -278,6 +313,33 @@ class AccountSyncRepository(
         )
     }
 
+    suspend fun fetchProjectsOnce(uid: String): Result<List<SyncedProject>> = try {
+        val snap = withTimeout(12_000L) {
+            db.collection("users").document(uid).collection("projects").get().await()
+        }
+        val items = snap.documents.mapNotNull { doc ->
+            val name = doc.getString("name")?.trim().orEmpty()
+            if (name.isBlank()) return@mapNotNull null
+            SyncedProject(
+                docId = doc.id,
+                name = name,
+                data = doc.getString("data").orEmpty(),
+                isPublic = doc.getBoolean("isPublic") ?: false,
+                deleted = doc.getBoolean("deleted") ?: false,
+                updatedAtMs = (doc.get("updatedAtMs") as? Number)?.toLong() ?: 0L
+            )
+        }
+        Result.success(items)
+    } catch (e: TimeoutCancellationException) {
+        handleFirestoreError(e, OperationType.LIST, "users/$uid/projects")
+        Result.failure(e)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "users/$uid/projects")
+        Result.failure(e)
+    }
+
     suspend fun pushProject(
         name: String,
         data: String,
@@ -291,34 +353,38 @@ class AccountSyncRepository(
         val docId = projectDocId(safeName)
         return try {
             val uid = requireUserId()
-            val path = "users/$uid/projects/$docId"
             val docRef = db.collection("users").document(uid).collection("projects").document(docId)
-            val existing = docRef.get().await()
-            if (!existing.exists()) {
-                docRef.set(
-                    mapOf(
-                        "name" to safeName,
-                        "data" to safeData,
-                        "isPublic" to isPublic,
-                        "deleted" to deleted,
-                        "updatedAtMs" to updatedAtMs.coerceAtLeast(0L),
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                docRef.update(
-                    mapOf(
-                        "name" to safeName,
-                        "data" to safeData,
-                        "isPublic" to isPublic,
-                        "deleted" to deleted,
-                        "updatedAtMs" to updatedAtMs.coerceAtLeast(0L),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            withTimeout(12_000L) {
+                val existing = docRef.get().await()
+                if (!existing.exists()) {
+                    docRef.set(
+                        mapOf(
+                            "name" to safeName,
+                            "data" to safeData,
+                            "isPublic" to isPublic,
+                            "deleted" to deleted,
+                            "updatedAtMs" to updatedAtMs.coerceAtLeast(0L),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    docRef.update(
+                        mapOf(
+                            "name" to safeName,
+                            "data" to safeData,
+                            "isPublic" to isPublic,
+                            "deleted" to deleted,
+                            "updatedAtMs" to updatedAtMs.coerceAtLeast(0L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
             }
             Result.success(Unit)
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.WRITE, "users/self/projects/$docId")
+            Result.failure(e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -337,6 +403,21 @@ class AccountSyncRepository(
                 .map { snap -> snap.documents.mapNotNull { it.toSyncedTeam() } }
                 .guardErrors(OperationType.LIST, path, uid)
         )
+    }
+
+    suspend fun fetchMyTeamsOnce(uid: String): Result<List<SyncedTeam>> = try {
+        val snap = withTimeout(12_000L) {
+            db.collection("teams").whereArrayContains("memberUids", uid).get().await()
+        }
+        Result.success(snap.documents.mapNotNull { it.toSyncedTeam() })
+    } catch (e: TimeoutCancellationException) {
+        handleFirestoreError(e, OperationType.LIST, "teams")
+        Result.failure(e)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(e, OperationType.LIST, "teams")
+        Result.failure(e)
     }
 
     private fun DocumentSnapshot.toSyncedTeam(): SyncedTeam? {
@@ -616,23 +697,35 @@ class AccountSyncRepository(
             require(safeData.isNotBlank()) { "Cannot share an empty circuit." }
             val safeOwner = ownerUsername.trim().take(64)
 
-            repeat(5) {
+            var lastError: Exception? = null
+            repeat(4) {
                 val key = generateEnrollKey()
                 val docRef = db.collection("shared_circuits").document(key)
-                if (!docRef.get().await().exists()) {
-                    docRef.set(
-                        mapOf(
-                            "ownerUid" to uid,
-                            "ownerUsername" to safeOwner,
-                            "projectName" to safeName,
-                            "data" to safeData,
-                            "createdAt" to FieldValue.serverTimestamp()
-                        )
-                    ).await()
+                try {
+                    withTimeout(12_000L) {
+                        docRef.set(
+                            mapOf(
+                                "ownerUid" to uid,
+                                "ownerUsername" to safeOwner,
+                                "projectName" to safeName,
+                                "data" to safeData,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                    }
                     return Result.success(key)
+                } catch (e: FirebaseFirestoreException) {
+                    if (e.code == FirebaseFirestoreException.Code.ALREADY_EXISTS) {
+                        lastError = e
+                    } else {
+                        throw e
+                    }
                 }
             }
-            Result.failure(IllegalStateException("Could not allocate a unique share key. Please try again."))
+            Result.failure(lastError ?: IllegalStateException("Could not allocate a unique share key. Please try again."))
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.CREATE, "shared_circuits")
+            Result.failure(e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -645,7 +738,9 @@ class AccountSyncRepository(
         val formatted = formatShareKey(rawKey) ?: return Result.success(null)
         return try {
             requireUserId()
-            val snap = db.collection("shared_circuits").document(formatted).get().await()
+            val snap = withTimeout(12_000L) {
+                db.collection("shared_circuits").document(formatted).get().await()
+            }
             if (!snap.exists()) return Result.success(null)
             val data = snap.getString("data").orEmpty()
             if (data.isBlank()) return Result.success(null)
@@ -657,6 +752,9 @@ class AccountSyncRepository(
                     ownerUsername = snap.getString("ownerUsername").orEmpty()
                 )
             )
+        } catch (e: TimeoutCancellationException) {
+            handleFirestoreError(e, OperationType.GET, "shared_circuits/$formatted")
+            Result.failure(e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

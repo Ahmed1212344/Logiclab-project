@@ -233,6 +233,7 @@ fun EditorScreen(
     val syncVersion by store.syncVersion.collectAsStateWithLifecycle()
     val editorScope = androidx.compose.runtime.rememberCoroutineScope()
     var exportIsCloudSynced by remember { mutableStateOf(true) }
+    var exportCloudError by remember { mutableStateOf<String?>(null) }
     var isExportingKey by remember { mutableStateOf(false) }
 
     LaunchedEffect(syncVersion) {
@@ -732,31 +733,43 @@ fun EditorScreen(
                                         val serialized = circuit.serialize()
                                         if (accountSync != null) {
                                             isExportingKey = true
+                                            Toast.makeText(
+                                                ctx,
+                                                if (s.isArabic) "جارٍ إنشاء رمز المشاركة..." else "Generating cloud share code...",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
                                             editorScope.launch {
-                                                val cloudRes = accountSync.createShareCode(
-                                                    projectName.ifBlank { "Shared Circuit" },
-                                                    serialized
-                                                )
-                                                isExportingKey = false
-                                                val cloudKey = cloudRes.getOrNull()
-                                                if (cloudKey != null) {
-                                                    store.saveSharedKeyLocally(cloudKey, serialized)
-                                                    exportIsCloudSynced = true
-                                                    editorViewModel.setExportKey(cloudKey)
-                                                } else {
-                                                    val localKey = store.exportWithKey(serialized)
-                                                    exportIsCloudSynced = false
-                                                    editorViewModel.setExportKey(localKey)
-                                                    Toast.makeText(
-                                                        ctx,
-                                                        if (s.isArabic) "تم الحفظ محلياً فقط (تعذر الرفع للسحابة)."
-                                                        else "Saved locally only (could not upload to cloud).",
-                                                        Toast.LENGTH_SHORT
-                                                    ).show()
+                                                try {
+                                                    val cloudRes = accountSync.createShareCode(
+                                                        projectName.ifBlank { "Shared Circuit" },
+                                                        serialized
+                                                    )
+                                                    val cloudKey = cloudRes.getOrNull()
+                                                    if (cloudKey != null) {
+                                                        store.saveSharedKeyLocally(cloudKey, serialized)
+                                                        exportIsCloudSynced = true
+                                                        exportCloudError = null
+                                                        editorViewModel.setExportKey(cloudKey)
+                                                    } else {
+                                                        val errCode = accountSync.formatErrorShort(cloudRes.exceptionOrNull())
+                                                        val localKey = store.exportWithKey(serialized)
+                                                        exportIsCloudSynced = false
+                                                        exportCloudError = errCode
+                                                        editorViewModel.setExportKey(localKey)
+                                                        Toast.makeText(
+                                                            ctx,
+                                                            if (s.isArabic) "تم الحفظ محلياً فقط ($errCode)."
+                                                            else "Saved locally only ($errCode).",
+                                                            Toast.LENGTH_LONG
+                                                        ).show()
+                                                    }
+                                                } finally {
+                                                    isExportingKey = false
                                                 }
                                             }
                                         } else {
                                             exportIsCloudSynced = false
+                                            exportCloudError = null
                                             editorViewModel.setExportKey(store.exportWithKey(serialized))
                                         }
                                     }
@@ -1535,8 +1548,9 @@ fun EditorScreen(
                     }
                     if (data == null) {
                         if (cloudResult?.isFailure == true) {
-                            if (s.isArabic) "تعذر الاتصال بالسحابة لجلب الرمز $key. تحقق من الإنترنت."
-                            else "Could not reach cloud for code $key. Check your connection."
+                            val errCode = accountSync.formatErrorShort(cloudResult.exceptionOrNull())
+                            if (s.isArabic) "تعذر جلب الرمز $key من السحابة ($errCode)."
+                            else "Could not fetch code $key from cloud ($errCode)."
                         } else if (accountSync == null) {
                             if (s.isArabic) "سجّل الدخول بحساب Google لاستيراد الرموز من أجهزة أخرى."
                             else "Sign in with Google to import codes shared from other devices."
@@ -1568,6 +1582,7 @@ fun EditorScreen(
             pal = pal,
             generatedKey = key,
             isCloudSynced = exportIsCloudSynced,
+            cloudError = exportCloudError,
             onCopyKey = { k ->
                 clipboard.setText(AnnotatedString(k))
                 Toast.makeText(ctx, "${s.copied}: $k", Toast.LENGTH_SHORT).show()

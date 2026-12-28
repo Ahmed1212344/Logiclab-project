@@ -1224,8 +1224,9 @@ fun HomeScreen(
                             homeViewModel.startNewFromImport(data, "Shared $key")
                             null
                         } else if (cloudResult?.isFailure == true) {
-                            if (s.isArabic) "تعذر الاتصال بالسحابة لجلب الرمز $key. تحقق من الإنترنت."
-                            else "Could not reach cloud for code $key. Check your connection."
+                            val errCode = accountSync.formatErrorShort(cloudResult.exceptionOrNull())
+                            if (s.isArabic) "تعذر جلب الرمز $key من السحابة ($errCode)."
+                            else "Could not fetch code $key from cloud ($errCode)."
                         } else if (accountSync == null) {
                             if (s.isArabic) "سجّل الدخول بحساب Google لاستيراد الرموز من أجهزة أخرى."
                             else "Sign in with Google to import codes shared from other devices."

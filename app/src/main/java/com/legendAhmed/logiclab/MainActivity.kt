@@ -25,6 +25,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -74,7 +75,10 @@ import com.legendAhmed.logiclab.ui.theme.Pal
 import com.legendAhmed.logiclab.ui.viewmodel.AppEvent
 import com.legendAhmed.logiclab.ui.viewmodel.AppViewModel
 import com.legendAhmed.logiclab.ui.viewmodel.RemoteControlViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val appViewModel: AppViewModel by viewModels()
@@ -157,6 +161,8 @@ fun App(appViewModel: AppViewModel) {
     LaunchedEffect(state.storeReady) {
         if (state.storeReady && firebaseAuth.currentUser == null) {
             withFrameNanos { }
+            withFrameNanos { }
+            delay(250L)
             val credentialManager = CredentialManager.create(ctx)
             attemptAutoSignIn(
                 context = ctx,
@@ -666,62 +672,96 @@ fun App(appViewModel: AppViewModel) {
                 }
             } else if (activeFirebaseUser != null) {
                 key(activeFirebaseUser.uid) {
-                    val remoteRepository = remember(activeFirebaseUser.uid) {
-                        RemoteControlRepository(appCtx)
-                    }
-                    val remoteVm: RemoteControlViewModel = viewModel(
-                        key = "remote_control_${activeFirebaseUser.uid}",
-                        factory = viewModelFactory {
-                            initializer {
-                                RemoteControlViewModel(
-                                    repository = remoteRepository,
-                                    store = store,
-                                    currentUserId = activeFirebaseUser.uid,
-                                    email = activeFirebaseUser.email.orEmpty(),
-                                    isEmailVerified = activeFirebaseUser.isEmailVerified,
-                                    localUsernameProvider = { store.currentUser().orEmpty() }
-                                )
-                            }
-                        }
-                    )
-                    val effectivePolicy by remoteVm.effectivePolicy.collectAsStateWithLifecycle()
-
-                    LaunchedEffect(state.activeUser) {
-                        remoteVm.updateLocalUsername(state.activeUser.orEmpty())
-                    }
-
-                    val syncRepository = remember(activeFirebaseUser.uid) {
-                        AccountSyncRepository(appCtx)
-                    }
-                    val syncScope = rememberCoroutineScope()
-                    val accountSync = remember(activeFirebaseUser.uid, syncRepository) {
-                        AccountSyncController(
-                            uid = activeFirebaseUser.uid,
-                            repository = syncRepository,
-                            store = store,
-                            scope = syncScope,
-                            onSettingsSynced = { appViewModel.refreshAppearanceFromStore() }
+                    val cachedFallbackPolicy = remember(state.storeReady, state.activeUser, state.isGuest) {
+                        val cachedPolicy = AppPolicy.fromCacheJson(store.cachedRemotePolicyJson()) ?: AppPolicy()
+                        val cachedRules = AccessRule.fromCacheJson(store.cachedAccessRulesJson())
+                        PolicyEvaluator.evaluate(
+                            policy = cachedPolicy,
+                            rules = cachedRules,
+                            deviceId = store.installId(),
+                            email = activeFirebaseUser.email.orEmpty(),
+                            username = state.activeUser.orEmpty(),
+                            versionCode = BuildConfig.VERSION_CODE,
+                            versionName = BuildConfig.VERSION_NAME,
+                            isDevAccount = false,
+                            syncedFromCloud = false
                         )
                     }
-                    val canAttachSync = !state.isGuest &&
-                        !state.activeUser.isNullOrBlank() &&
-                        legacyAccountToMigrate == null
-                    DisposableEffect(accountSync, canAttachSync, state.activeUser) {
-                        if (canAttachSync) {
-                            accountSync.attachListeners()
-                        } else {
-                            accountSync.detach()
-                        }
-                        onDispose {
-                            accountSync.detach()
+                    // Initialize Firestore repositories off the main thread so first frame never stalls SurfaceSyncGroup
+                    val repos by produceState<Pair<RemoteControlRepository, AccountSyncRepository>?>(
+                        initialValue = null,
+                        key1 = activeFirebaseUser.uid
+                    ) {
+                        withFrameNanos { }
+                        value = withContext(Dispatchers.IO) {
+                            RemoteControlRepository(appCtx) to AccountSyncRepository(appCtx)
                         }
                     }
+                    val loadedRepos = repos
+                    if (loadedRepos != null) {
+                        val remoteRepository = loadedRepos.first
+                        val syncRepository = loadedRepos.second
+                        val remoteVm: RemoteControlViewModel = viewModel(
+                            key = "remote_control_${activeFirebaseUser.uid}",
+                            factory = viewModelFactory {
+                                initializer {
+                                    RemoteControlViewModel(
+                                        repository = remoteRepository,
+                                        store = store,
+                                        currentUserId = activeFirebaseUser.uid,
+                                        email = activeFirebaseUser.email.orEmpty(),
+                                        isEmailVerified = activeFirebaseUser.isEmailVerified,
+                                        localUsernameProvider = { store.currentUser().orEmpty() }
+                                    )
+                                }
+                            }
+                        )
+                        val effectivePolicy by remoteVm.effectivePolicy.collectAsStateWithLifecycle()
 
-                    CompositionLocalProvider(
-                        LocalEffectivePolicy provides effectivePolicy,
-                        LocalAccountSync provides if (canAttachSync) accountSync else null
-                    ) {
-                        workspaceContent(remoteRepository) { remoteVm.refresh() }
+                        LaunchedEffect(state.activeUser) {
+                            remoteVm.updateLocalUsername(state.activeUser.orEmpty())
+                        }
+
+                        val syncScope = rememberCoroutineScope()
+                        val accountSync = remember(activeFirebaseUser.uid, syncRepository) {
+                            AccountSyncController(
+                                uid = activeFirebaseUser.uid,
+                                repository = syncRepository,
+                                store = store,
+                                scope = syncScope,
+                                onSettingsSynced = { appViewModel.refreshAppearanceFromStore() }
+                            )
+                        }
+                        val canAttachSync = !state.isGuest &&
+                            !state.activeUser.isNullOrBlank() &&
+                            legacyAccountToMigrate == null
+                        LaunchedEffect(accountSync, canAttachSync, state.activeUser) {
+                            if (canAttachSync) {
+                                withFrameNanos { }
+                                accountSync.attachListeners()
+                            } else {
+                                accountSync.detach()
+                            }
+                        }
+                        DisposableEffect(accountSync) {
+                            onDispose {
+                                accountSync.detach()
+                            }
+                        }
+
+                        CompositionLocalProvider(
+                            LocalEffectivePolicy provides effectivePolicy,
+                            LocalAccountSync provides if (canAttachSync) accountSync else null
+                        ) {
+                            workspaceContent(remoteRepository) { remoteVm.refresh() }
+                        }
+                    } else {
+                        CompositionLocalProvider(
+                            LocalEffectivePolicy provides cachedFallbackPolicy,
+                            LocalAccountSync provides null
+                        ) {
+                            workspaceContent(null) { }
+                        }
                     }
                 }
             } else {

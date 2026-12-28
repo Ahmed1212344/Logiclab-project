@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SwitchAccount
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -68,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -380,6 +382,8 @@ fun SettingsDialog(
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val policy = com.legendAhmed.logiclab.core.model.LocalEffectivePolicy.current
+    val accountSync = com.legendAhmed.logiclab.ui.LocalAccountSync.current
+    val syncStatus = accountSync?.syncStatus?.collectAsStateWithLifecycle()?.value
     val isAr = s.isArabic
     val controlShape = RoundedCornerShape(6.dp)
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -902,6 +906,57 @@ fun SettingsDialog(
                             fontWeight = FontWeight.Bold,
                             fontSize = 12.5.sp
                         )
+                    }
+                    // --- Cloud Account Sync Status & Manual Sync ---
+                    val syncLabel = when {
+                        accountSync == null -> if (isAr) "غير متصل بحساب Google للسحابة" else "Not connected to Google cloud sync"
+                        syncStatus?.state == com.legendAhmed.logiclab.ui.SyncState.SYNCING ->
+                            if (isAr) "جارٍ المزامنة مع السحابة..." else "Syncing with cloud..."
+                        syncStatus?.state == com.legendAhmed.logiclab.ui.SyncState.SYNCED ->
+                            if (isAr) "تمت المزامنة · ${syncStatus.projectCount} مشاريع · ${syncStatus.teamCount} فرق"
+                            else "Synced · ${syncStatus.projectCount} projects · ${syncStatus.teamCount} teams"
+                        syncStatus?.state == com.legendAhmed.logiclab.ui.SyncState.ERROR ->
+                            if (isAr) "خطأ في المزامنة: ${syncStatus.errorCode ?: "ERROR"}"
+                            else "Sync error: ${syncStatus.errorCode ?: "ERROR"}"
+                        else -> if (isAr) "المزامنة جاهزة" else "Sync ready"
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(controlShape)
+                            .background(pal.bg)
+                            .border(1.dp, if (syncStatus?.state == com.legendAhmed.logiclab.ui.SyncState.ERROR) Danger.copy(alpha = 0.7f) else pal.border, controlShape)
+                            .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Default.Sync,
+                            contentDescription = null,
+                            tint = if (syncStatus?.state == com.legendAhmed.logiclab.ui.SyncState.ERROR) Danger else pal.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            syncLabel,
+                            color = if (syncStatus?.state == com.legendAhmed.logiclab.ui.SyncState.ERROR) Danger else pal.ink,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (accountSync != null) {
+                            TextButton(
+                                enabled = syncStatus?.state != com.legendAhmed.logiclab.ui.SyncState.SYNCING,
+                                onClick = { accountSync.triggerSyncNow() },
+                                modifier = Modifier.testTag("settings_sync_now_button")
+                            ) {
+                                Text(
+                                    if (isAr) "مزامنة" else "Sync",
+                                    color = pal.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
                     }
                     OutlinedButton(
                         onClick = {

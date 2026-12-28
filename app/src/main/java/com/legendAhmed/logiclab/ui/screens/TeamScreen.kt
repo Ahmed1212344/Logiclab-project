@@ -1611,9 +1611,12 @@ private fun JoinTeamDialog(
                     isJoining = true
                     error = null
                     scope.launch {
-                        val err = onJoin(keyInput)
-                        isJoining = false
-                        if (err != null) error = err
+                        try {
+                            val err = onJoin(keyInput)
+                            if (err != null) error = err
+                        } finally {
+                            isJoining = false
+                        }
                     }
                 },
                 modifier = Modifier.testTag("confirm_join_team_button")

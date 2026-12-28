@@ -1210,6 +1210,12 @@ class Store(private val ctx: Context) {
 
     fun projectUpdatedAtMs(name: String): Long = dsLong("${prefix()}ts_$name", 0L)
 
+    fun markProjectSyncedAt(name: String, updatedAtMs: Long) {
+        val tsKey = "${prefix()}ts_$name"
+        snapshot[tsKey] = updatedAtMs
+        enqueueEdit { this[longPreferencesKey(tsKey)] = updatedAtMs }
+    }
+
     /**
      * Saves a default starter circuit locally with timestamp 1L and no cloud push,
      * so cloud-synced projects and deletions always take precedence on a fresh device.
