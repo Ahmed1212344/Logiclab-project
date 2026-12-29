@@ -12,7 +12,19 @@
 > **Release:** **V3.8 (`30800`) — Authentication, Google Account & Cloud Updated** (previous builds: `V3.7`, `V3.5.2`, `V3.5`, `V2.4`).
 
 ---
+## 📱 Requirements
 
+| Requirement | Value |
+|---|---|
+| Platform | Android |
+| Minimum Android Version | Android 7.0 (API 24) |
+| Compile SDK | API 36 |
+| Target SDK | API 36 |
+| Application Version | 3.8 |
+
+Some features require permissions, such as Microphone, Notification and Camera for record and captur image in team Chat.
+
+---
 ## 📌 Project Overview
 
 **Logic Lab** bridges the gap between theoretical Boolean algebra and practical breadboard electronics on mobile devices. Learners can wire real 14-pin 74xx integrated circuits, test sequential feedback loops, inspect paginated truth tables of arbitrary input width, verify analog voltage/current behavior, and seamlessly synchronize their profile, settings, projects, share codes, and study teams across devices via **Google Account Authentication** and **Cloud Firestore**—while retaining full offline capability via Jetpack DataStore.
